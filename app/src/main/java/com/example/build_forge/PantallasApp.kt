@@ -1,0 +1,340 @@
+package com.example.build_forge
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// ---------- PANTALLA 2: ELIGE TU VIDEOJUEGO (01/03) ----------
+@Composable
+fun ColumnScope.PantallaVideojuegos(vm: BuildViewModel) {
+    var busqueda by remember { mutableStateOf("") }
+
+    Text("01/03", color = Gris)
+    Text("Elige tu videojuego", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = busqueda,
+        onValueChange = { busqueda = it },
+        label = { Text("Buscar videojuego") },
+        singleLine = true,
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(12.dp))
+
+    val lista = vm.videojuegos.filter { it.nombre.contains(busqueda, ignoreCase = true) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+        items(lista) { juego ->
+            Card(
+                shape = Esquinas,
+                colors = CardDefaults.cardColors(containerColor = Panel),
+                modifier = Modifier.fillMaxWidth().clickable { vm.elegirJuego(juego) }
+            ) {
+                Column(Modifier.padding(20.dp)) {
+                    Text(juego.nombre, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${juego.armas.size} armas", color = Gris)
+                }
+            }
+        }
+    }
+}
+
+// ---------- PANTALLA 3: ELIGE TU ARMA (02/03) ----------
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ColumnScope.PantallaArmas(vm: BuildViewModel) {
+    val juego = vm.juego ?: return
+    var filtro by remember { mutableStateOf("Todas") }
+
+    Text("02/03", color = Gris)
+    Text("Elige tu arma", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text(juego.nombre, color = Gris)
+    Spacer(Modifier.height(12.dp))
+
+    // Filtro por tipo (Asalto, Pistola, etc.)
+    val tipos = listOf("Todas") + juego.armas.map { it.tipo }.distinct()
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState())
+    ) {
+        tipos.forEach { tipo ->
+            FilterChip(
+                selected = filtro == tipo,
+                onClick = { filtro = tipo },
+                label = { Text(tipo) }
+            )
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+
+    val lista = if (filtro == "Todas") juego.armas else juego.armas.filter { it.tipo == filtro }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+        items(lista) { arma ->
+            Card(
+                shape = Esquinas,
+                colors = CardDefaults.cardColors(containerColor = Panel),
+                modifier = Modifier.fillMaxWidth().clickable { vm.elegirArma(arma) }
+            ) {
+                Column(Modifier.padding(20.dp)) {
+                    Text(arma.nombre, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text(arma.tipo, color = Gris)
+                }
+            }
+        }
+    }
+    OutlinedButton(
+        onClick = { vm.volver() },
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("Volver") }
+}
+
+// ---------- PANTALLA 4: CONOCE TU ARMA (03/03) ----------
+@Composable
+fun ColumnScope.PantallaDetalle(vm: BuildViewModel) {
+    val arma = vm.arma ?: return
+
+    Text("03/03", color = Gris)
+    Text("Conoce tu ${arma.nombre}", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text(arma.tipo, color = Gris)
+    Spacer(Modifier.height(16.dp))
+
+    // Zona con scroll para que los botones de abajo no se tapen
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .verticalScroll(rememberScrollState())
+    ) {
+        TablaStats(arma.base)
+
+        // Estadísticas reales de la API (solo Warframe)
+        if (vm.juego?.nombre == "Warframe") {
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "Estadísticas reales (API)",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Azul
+            )
+            Spacer(Modifier.height(8.dp))
+
+            if (vm.cargandoApi) {
+                CircularProgressIndicator()
+            }
+
+            val error = vm.errorApi
+            if (error != null) {
+                Text(error, color = MaterialTheme.colorScheme.error)
+            }
+
+            val s = vm.statsApi
+            if (s != null) {
+                FilaTexto("Nombre", s.nombre)
+                FilaTexto("Tipo", s.tipo)
+                FilaTexto("Daño total", "%.1f".format(s.dano))
+                FilaTexto("Cadencia de fuego", "%.2f".format(s.cadencia))
+                FilaTexto("Prob. de crítico", "%.0f%%".format(s.critProb * 100))
+                FilaTexto("Mult. de crítico", "%.1fx".format(s.critMult))
+                FilaTexto("Precisión", "%.1f".format(s.precision))
+                FilaTexto("Cargador", "${s.cargador}")
+                FilaTexto("Multidisparo", "%.1f".format(s.multidisparo))
+                FilaTexto("Rango de maestría", "${s.maestria}")
+                if (s.descripcion.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(s.descripcion, color = Gris)
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = { vm.irAConfigurar() },
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth().height(52.dp)
+    ) { Text("Configurar mejoras") }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = { vm.volver() },
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("Volver") }
+}
+
+// ---------- PANTALLA 5: TU ARMA, MEJORADA ----------
+@Composable
+fun ColumnScope.PantallaBuild(vm: BuildViewModel) {
+    val arma = vm.arma ?: return
+    val resultado = vm.resultado ?: return
+
+    Text("Tu ${arma.nombre}, mejorada", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text("Mejoras: ${vm.mejorasElegidas.size}/${vm.maxMejoras}", color = Gris)
+    Spacer(Modifier.height(8.dp))
+
+    LazyColumn(modifier = Modifier.weight(1f)) {
+        items(arma.mejoras) { mejora ->
+            val puesta = mejora in vm.mejorasElegidas
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable { vm.alternarMejora(mejora) }
+            ) {
+                Checkbox(
+                    checked = puesta,
+                    onCheckedChange = { vm.alternarMejora(mejora) }
+                )
+                Text(mejora.nombre)
+            }
+        }
+        item {
+            Spacer(Modifier.height(16.dp))
+            Text("Antes vs. ahora", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            TablaStats(arma.base, resultado)
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = { vm.guardarBuild() },
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth().height(52.dp)
+    ) { Text("Guardar build") }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = { vm.volver() },
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("Volver") }
+}
+
+// ---------- PANTALLA 6: MIS BUILDS ----------
+@Composable
+fun ColumnScope.PantallaMisBuilds(vm: BuildViewModel) {
+    Text("Mis builds", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(12.dp))
+
+    if (vm.buildsGuardadas.isEmpty()) {
+        Text(
+            "Todavía no has guardado ninguna build.",
+            color = Gris,
+            modifier = Modifier.weight(1f)
+        )
+    } else {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+            items(vm.buildsGuardadas) { build ->
+                Card(
+                    shape = Esquinas,
+                    colors = CardDefaults.cardColors(containerColor = Panel),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text(build.nombre, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text(build.arma.tipo, color = Gris)
+                        Spacer(Modifier.height(4.dp))
+                        val texto = if (build.mejoras.isEmpty()) {
+                            "ninguna"
+                        } else {
+                            build.mejoras.joinToString { it.nombre }
+                        }
+                        Text("Mejoras: $texto")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- BARRA DE NAVEGACIÓN (Explorar y Mis builds) ----------
+@Composable
+fun BarraNavegacion(vm: BuildViewModel) {
+    val enMisBuilds = vm.pantalla == Pantalla.MIS_BUILDS
+
+    NavigationBar(containerColor = Panel) {
+        NavigationBarItem(
+            selected = !enMisBuilds,
+            onClick = { vm.explorar() },
+            icon = { Text("🔍") },
+            label = { Text("Explorar") }
+        )
+        NavigationBarItem(
+            selected = enMisBuilds,
+            onClick = { vm.verMisBuilds() },
+            icon = { Text("⭐") },
+            label = { Text("Mis builds") }
+        )
+    }
+}
+
+// ---------- PIEZAS REUTILIZABLES ----------
+
+@Composable
+fun TablaStats(base: Estadisticas, final: Estadisticas? = null) {
+    FilaStat("Daño", base.dano, final?.dano)
+    FilaStat("Cadencia", base.cadencia, final?.cadencia)
+    FilaStat("Alcance", base.alcance, final?.alcance)
+    FilaStat("Movilidad", base.movilidad, final?.movilidad)
+    FilaStat("Control", base.control, final?.control)
+}
+
+@Composable
+fun FilaStat(nombre: String, antes: Int, ahora: Int? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(nombre)
+        if (ahora == null) {
+            Text("$antes", fontWeight = FontWeight.SemiBold)
+        } else {
+            val diferencia = ahora - antes
+            val signo = if (diferencia >= 0) "+" else ""
+            Text("$antes → $ahora ($signo$diferencia)", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+// Fila sencilla con texto: nombre a la izquierda y valor a la derecha
+@Composable
+fun FilaTexto(nombre: String, valor: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(nombre)
+        Text(valor, fontWeight = FontWeight.SemiBold)
+    }
+}
