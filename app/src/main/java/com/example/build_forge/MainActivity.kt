@@ -99,6 +99,7 @@ fun BuildForgeApp(vm: BuildViewModel) {
                         Pantalla.DETALLE -> PantallaDetalle(vm)
                         Pantalla.BUILD -> PantallaBuild(vm)
                         Pantalla.MIS_BUILDS -> PantallaMisBuilds(vm)
+                        Pantalla.TEST_API -> PantallaTestApi(vm)
                         Pantalla.BIENVENIDA -> {}
                         Pantalla.REGISTRO -> {}
                     }

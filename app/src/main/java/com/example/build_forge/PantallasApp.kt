@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,9 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
+import androidx.compose.runtime.LaunchedEffect
 // ---------- PANTALLA 2: ELIGE TU VIDEOJUEGO (01/03) ----------
 @Composable
 fun ColumnScope.PantallaVideojuegos(vm: BuildViewModel) {
@@ -66,7 +69,11 @@ fun ColumnScope.PantallaVideojuegos(vm: BuildViewModel) {
             ) {
                 Column(Modifier.padding(20.dp)) {
                     Text(juego.nombre, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${juego.armas.size} armas", color = Gris)
+                    if (juego.nombre == NOMBRE_TEST_API) {
+                        Text("GET, POST, PUT y DELETE", color = Gris)
+                    } else {
+                        Text("${juego.armas.size} armas", color = Gris)
+                    }
                 }
             }
         }
@@ -133,17 +140,12 @@ fun ColumnScope.PantallaDetalle(vm: BuildViewModel) {
     Text(arma.tipo, color = Gris)
     Spacer(Modifier.height(16.dp))
 
-    // Zona con scroll para que los botones de abajo no se tapen
     Column(
         modifier = Modifier
             .weight(1f)
             .verticalScroll(rememberScrollState())
     ) {
-        TablaStats(arma.base)
-
-        // Estadísticas reales de la API (solo Warframe)
         if (vm.juego?.nombre == "Warframe") {
-            Spacer(Modifier.height(20.dp))
             Text(
                 "Estadísticas reales (API)",
                 fontSize = 18.sp,
@@ -152,13 +154,29 @@ fun ColumnScope.PantallaDetalle(vm: BuildViewModel) {
             )
             Spacer(Modifier.height(8.dp))
 
-            if (vm.cargandoApi) {
+            // Botón GET
+            Button(
+                onClick = { vm.enviarGet() },
+                enabled = !vm.cargandoHttp,
+                shape = Esquinas,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("GET") }
+            Spacer(Modifier.height(8.dp))
+
+            if (vm.cargandoApi || vm.cargandoHttp) {
                 CircularProgressIndicator()
             }
 
             val error = vm.errorApi
             if (error != null) {
                 Text(error, color = MaterialTheme.colorScheme.error)
+            }
+
+            // Respuesta de la última petición
+            val r = vm.respuestaHttp
+            if (r != null) {
+                TarjetaRespuesta(r)
+                Spacer(Modifier.height(8.dp))
             }
 
             val s = vm.statsApi
@@ -178,6 +196,8 @@ fun ColumnScope.PantallaDetalle(vm: BuildViewModel) {
                     Text(s.descripcion, color = Gris)
                 }
             }
+        } else {
+            Text("Este videojuego no tiene API conectada.", color = Gris)
         }
     }
 
@@ -187,6 +207,98 @@ fun ColumnScope.PantallaDetalle(vm: BuildViewModel) {
         shape = Esquinas,
         modifier = Modifier.fillMaxWidth().height(52.dp)
     ) { Text("Configurar mejoras") }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = { vm.volver() },
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("Volver") }
+}
+
+// ---------- PANTALLA TEST API: GET, POST, PUT, DELETE ----------
+// ---------- PANTALLA TEST API: GET, POST, PUT, DELETE ----------
+@Composable
+fun ColumnScope.PantallaTestApi(vm: BuildViewModel) {
+    var id by remember { mutableStateOf("") }
+    var titulo by remember { mutableStateOf("") }
+    var cuerpo by remember { mutableStateOf("") }
+
+    // Cuando un POST crea algo, pone su ID solo en el campo
+    LaunchedEffect(vm.ultimoId) {
+        if (vm.ultimoId.isNotEmpty()) id = vm.ultimoId
+    }
+
+    Text("Test API", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text("restful-api.dev (API pública que sí guarda los datos)", color = Gris)
+    Spacer(Modifier.height(12.dp))
+
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .verticalScroll(rememberScrollState())
+    ) {
+        OutlinedTextField(
+            value = id,
+            onValueChange = { id = it },
+            label = { Text("ID del objeto") },
+            singleLine = true,
+            shape = Esquinas,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = titulo,
+            onValueChange = { titulo = it },
+            label = { Text("Nombre") },
+            singleLine = true,
+            shape = Esquinas,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = cuerpo,
+            onValueChange = { cuerpo = it },
+            label = { Text("Contenido") },
+            shape = Esquinas,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("GET", "POST", "PUT", "DELETE").forEach { metodo ->
+                Button(
+                    onClick = { vm.enviarTest(metodo, id, titulo, cuerpo) },
+                    enabled = !vm.cargandoTest,
+                    shape = Esquinas,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.weight(1f)
+                ) { Text(metodo, fontSize = 12.sp, maxLines = 1) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "1) POST crea un objeto y llena el ID solo. 2) GET con ese ID lo trae. " +
+                    "3) PUT lo cambia. 4) DELETE lo borra. GET sin ID trae la lista.",
+            color = Gris,
+            fontSize = 12.sp
+        )
+        Spacer(Modifier.height(8.dp))
+
+        if (vm.cargandoTest) {
+            CircularProgressIndicator()
+        }
+
+        val error = vm.errorTest
+        if (error != null) {
+            Text(error, color = MaterialTheme.colorScheme.error)
+        }
+
+        val r = vm.respuestaTest
+        if (r != null) {
+            TarjetaRespuesta(r)
+        }
+    }
+
     Spacer(Modifier.height(8.dp))
     OutlinedButton(
         onClick = { vm.volver() },
@@ -300,6 +412,30 @@ fun BarraNavegacion(vm: BuildViewModel) {
 }
 
 // ---------- PIEZAS REUTILIZABLES ----------
+
+// Tarjeta que muestra el método, el código y el cuerpo de una respuesta HTTP
+@Composable
+fun TarjetaRespuesta(r: RespuestaHttp) {
+    Card(
+        shape = Esquinas,
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "${r.metodo}  →  código ${r.codigo}",
+                fontWeight = FontWeight.Bold,
+                color = if (r.codigo in 200..299) Verde else MaterialTheme.colorScheme.error
+            )
+            Text(r.url, color = Gris, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (r.cuerpo.length > 800) r.cuerpo.take(800) + "..." else r.cuerpo.ifEmpty { "(sin contenido)" },
+                fontSize = 12.sp
+            )
+        }
+    }
+}
 
 @Composable
 fun TablaStats(base: Estadisticas, final: Estadisticas? = null) {

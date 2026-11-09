@@ -22,7 +22,19 @@ data class StatsApi(
     val maestria: Int
 )
 
+// Respuesta de cualquier petición HTTP (para mostrarla en pantalla)
+data class RespuestaHttp(
+    val metodo: String,
+    val url: String,
+    val codigo: Int,
+    val cuerpo: String
+)
+
 class WarframeClient(private val baseUrl: String = "https://api.warframestat.us") {
+
+    // API de pruebas que sí acepta GET, POST, PUT y DELETE
+    // API de pruebas que sí guarda datos (GET, POST, PUT y DELETE)
+    val urlPruebas = "https://api.restful-api.dev"
 
     // Método general: todas las peticiones pasan por aquí
     private fun sendRequest(method: String, path: String): Any {
@@ -73,9 +85,35 @@ class WarframeClient(private val baseUrl: String = "https://api.warframestat.us"
         return sendRequest("GET", "/warframes") as JSONArray
     }
 
-    // Pide un arma y la convierte a StatsApi (lo que usa la pantalla de detalle)
-    fun buscarStats(nombre: String): StatsApi {
-        val j = getWeapon(nombre)
+    // URL completa para pedir un arma
+    fun urlArma(nombre: String): String = baseUrl + "/weapons/" + codificar(nombre)
+
+    // Manda cualquier petición (GET, POST, PUT, DELETE) y regresa código + texto
+    fun enviar(metodo: String, urlCompleta: String, body: String? = null): RespuestaHttp {
+        val conexion = URL(urlCompleta).openConnection() as HttpURLConnection
+        try {
+            conexion.requestMethod = metodo
+            conexion.connectTimeout = 15000
+            conexion.readTimeout = 30000
+            conexion.setRequestProperty("Accept", "application/json")
+
+            if (body != null) {
+                conexion.doOutput = true
+                conexion.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                conexion.outputStream.use { it.write(body.toByteArray()) }
+            }
+
+            val codigo = conexion.responseCode
+            val flujo = if (codigo in 200..299) conexion.inputStream else conexion.errorStream
+            val texto = flujo?.bufferedReader()?.use { it.readText() } ?: ""
+            return RespuestaHttp(metodo, urlCompleta, codigo, texto)
+        } finally {
+            conexion.disconnect()
+        }
+    }
+
+    // Convierte el JSON de un arma a StatsApi
+    fun statsDesdeJson(j: JSONObject, nombre: String): StatsApi {
         return StatsApi(
             nombre = j.optString("name", nombre),
             tipo = j.optString("type", "-"),
@@ -89,5 +127,10 @@ class WarframeClient(private val baseUrl: String = "https://api.warframestat.us"
             multidisparo = j.optDouble("multishot", 0.0),
             maestria = j.optInt("masteryReq", 0)
         )
+    }
+
+    // Pide un arma y la convierte a StatsApi (lo que usa la pantalla de detalle)
+    fun buscarStats(nombre: String): StatsApi {
+        return statsDesdeJson(getWeapon(nombre), nombre)
     }
 }
