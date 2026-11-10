@@ -1,8 +1,13 @@
 package com.example.build_forge
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,10 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,17 +36,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.LaunchedEffect
+
 // ---------- PANTALLA 2: ELIGE TU VIDEOJUEGO (01/03) ----------
 @Composable
 fun ColumnScope.PantallaVideojuegos(vm: BuildViewModel) {
@@ -216,7 +225,6 @@ fun ColumnScope.PantallaDetalle(vm: BuildViewModel) {
 }
 
 // ---------- PANTALLA TEST API: GET, POST, PUT, DELETE ----------
-// ---------- PANTALLA TEST API: GET, POST, PUT, DELETE ----------
 @Composable
 fun ColumnScope.PantallaTestApi(vm: BuildViewModel) {
     var id by remember { mutableStateOf("") }
@@ -307,6 +315,53 @@ fun ColumnScope.PantallaTestApi(vm: BuildViewModel) {
     ) { Text("Volver") }
 }
 
+// ---------- PANTALLA GIRO: ÓVALO + CONTADOR ----------
+@Composable
+fun ColumnScope.PantallaGiro(vm: BuildViewModel) {
+    // Gira suave hasta el ángulo del ViewModel, con la misma duración que tarda el contador
+    val grados by animateFloatAsState(
+        targetValue = vm.angulo,
+        animationSpec = tween(durationMillis = vm.velocidadMs, easing = LinearEasing),
+        label = "giro"
+    )
+
+    Text("Giro", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text("Cada número que cambia gira el óvalo", color = Gris)
+
+    Column(
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("${vm.contador}", fontSize = 64.sp, fontWeight = FontWeight.Bold, color = Azul)
+        Spacer(Modifier.height(40.dp))
+
+        Box(
+            modifier = Modifier
+                .size(180.dp, 90.dp)
+                .rotate(grados)
+                .clip(CircleShape)
+                .background(Azul),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            // Puntito blanco para que se note hacia dónde gira
+            Box(
+                Modifier
+                    .padding(end = 14.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        }
+    }
+
+    OutlinedButton(
+        onClick = { vm.volver() },
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("Volver") }
+}
+
 // ---------- PANTALLA 5: TU ARMA, MEJORADA ----------
 @Composable
 fun ColumnScope.PantallaBuild(vm: BuildViewModel) {
@@ -390,14 +445,17 @@ fun ColumnScope.PantallaMisBuilds(vm: BuildViewModel) {
     }
 }
 
-// ---------- BARRA DE NAVEGACIÓN (Explorar y Mis builds) ----------
+// ---------- BARRA DE NAVEGACIÓN (Explorar, Mis builds, A api y Giro) ----------
 @Composable
 fun BarraNavegacion(vm: BuildViewModel) {
     val enMisBuilds = vm.pantalla == Pantalla.MIS_BUILDS
+    val enApi = vm.pantalla == Pantalla.TEST_API
+    val enGiro = vm.pantalla == Pantalla.GIRO
 
     NavigationBar(containerColor = Panel) {
         NavigationBarItem(
-            selected = !enMisBuilds,
+            // Explorar se apaga cuando estás en cualquiera de las otras tres
+            selected = !enMisBuilds && !enApi && !enGiro,
             onClick = { vm.explorar() },
             icon = { Text("🔍") },
             label = { Text("Explorar") }
@@ -407,6 +465,18 @@ fun BarraNavegacion(vm: BuildViewModel) {
             onClick = { vm.verMisBuilds() },
             icon = { Text("⭐") },
             label = { Text("Mis builds") }
+        )
+        NavigationBarItem(
+            selected = enApi,
+            onClick = { vm.irApi() },
+            icon = { Text("🧪") },
+            label = { Text("A api") }
+        )
+        NavigationBarItem(
+            selected = enGiro,
+            onClick = { vm.irAGiro() },
+            icon = { Text("🔄") },
+            label = { Text("Giro") }
         )
     }
 }

@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -65,6 +67,20 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var ultimoId by mutableStateOf("")
         private set
+
+    // ---------- CONTADOR Y GIRO ----------
+    // AQUÍ CAMBIAS LA VELOCIDAD: milisegundos entre cada número
+    // (1000 = un número por segundo, 300 = más rápido, 2000 = más lento)
+    val velocidadMs = 500
+
+    // Cuántos grados gira el óvalo cada vez que el contador cambia
+    private val gradosPorNumero = 45f
+
+    var contador by mutableStateOf(0)
+        private set
+    var angulo by mutableStateOf(0f)
+        private set
+    private var giroJob: Job? = null
 
     val videojuegos: List<Videojuego> = videojuegosEjemplo
     val mejorasElegidas = mutableStateListOf<Mejora>()
@@ -343,6 +359,26 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
 
     fun explorar() { pantalla = Pantalla.VIDEOJUEGOS }
 
+    // Botón "A api" de la barra
+    fun irApi() {
+        pantalla = Pantalla.TEST_API
+    }
+
+    // Botón "Giro" de la barra
+    fun irAGiro() {
+        pantalla = Pantalla.GIRO
+        // Solo arranca una vez. Corre en el ViewModel, así que no se detiene al cambiar de pantalla
+        if (giroJob == null) {
+            giroJob = viewModelScope.launch {
+                while (true) {
+                    delay(velocidadMs.toLong())
+                    contador += 1
+                    angulo += gradosPorNumero
+                }
+            }
+        }
+    }
+
     fun elegirJuego(j: Videojuego) {
         juego = j
         if (j.nombre == NOMBRE_TEST_API) {
@@ -400,6 +436,7 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
             Pantalla.BUILD -> Pantalla.DETALLE
             Pantalla.MIS_BUILDS -> Pantalla.VIDEOJUEGOS
             Pantalla.TEST_API -> Pantalla.VIDEOJUEGOS
+            Pantalla.GIRO -> Pantalla.VIDEOJUEGOS
             Pantalla.VIDEOJUEGOS -> Pantalla.BIENVENIDA
             Pantalla.BIENVENIDA -> Pantalla.BIENVENIDA
         }

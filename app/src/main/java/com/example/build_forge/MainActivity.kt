@@ -102,6 +102,7 @@ fun BuildForgeApp(vm: BuildViewModel) {
                         Pantalla.TEST_API -> PantallaTestApi(vm)
                         Pantalla.BIENVENIDA -> {}
                         Pantalla.REGISTRO -> {}
+                        Pantalla.GIRO -> PantallaGiro(vm)
                     }
                 }
             }

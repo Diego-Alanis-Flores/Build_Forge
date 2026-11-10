@@ -32,7 +32,6 @@ data class RespuestaHttp(
 
 class WarframeClient(private val baseUrl: String = "https://api.warframestat.us") {
 
-    // API de pruebas que sí acepta GET, POST, PUT y DELETE
     // API de pruebas que sí guarda datos (GET, POST, PUT y DELETE)
     val urlPruebas = "https://api.restful-api.dev"
 
