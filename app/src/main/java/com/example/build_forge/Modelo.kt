@@ -1,7 +1,7 @@
 package com.example.build_forge
 
 // ---------- PANTALLAS ----------
-enum class Pantalla { BIENVENIDA, REGISTRO, VIDEOJUEGOS, ARMAS, DETALLE, BUILD, MIS_BUILDS, TEST_API, GIRO }
+enum class Pantalla { BIENVENIDA, REGISTRO, VIDEOJUEGOS, ARMAS, DETALLE, BUILD, MIS_BUILDS, TEST_API, GIRO, MOVIMIENTO }
 
 // Nombre del "videojuego" especial para probar la API
 const val NOMBRE_TEST_API = "Test API"

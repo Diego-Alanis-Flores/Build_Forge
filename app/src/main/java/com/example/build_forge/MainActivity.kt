@@ -100,9 +100,10 @@ fun BuildForgeApp(vm: BuildViewModel) {
                         Pantalla.BUILD -> PantallaBuild(vm)
                         Pantalla.MIS_BUILDS -> PantallaMisBuilds(vm)
                         Pantalla.TEST_API -> PantallaTestApi(vm)
+                        Pantalla.GIRO -> PantallaGiro(vm)
+                        Pantalla.MOVIMIENTO -> PantallaMovimiento(vm)
                         Pantalla.BIENVENIDA -> {}
                         Pantalla.REGISTRO -> {}
-                        Pantalla.GIRO -> PantallaGiro(vm)
                     }
                 }
             }

@@ -1,6 +1,8 @@
 package com.example.build_forge
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -18,6 +20,17 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import org.mindrot.jbcrypt.BCrypt
 import java.io.File
+import java.net.URL
+
+// Personaje que regresa PokéAPI
+data class Personaje(
+    val id: Int,
+    val nombre: String,
+    val tipos: String,
+    val hp: Int,
+    val ataque: Int,
+    val imagen: Bitmap?
+)
 
 class BuildViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -71,7 +84,7 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- CONTADOR Y GIRO ----------
     // AQUÍ CAMBIAS LA VELOCIDAD: milisegundos entre cada número
     // (1000 = un número por segundo, 300 = más rápido, 2000 = más lento)
-    val velocidadMs = 500
+    val velocidadMs = 1000
 
     // Cuántos grados gira el óvalo cada vez que el contador cambia
     private val gradosPorNumero = 45f
@@ -81,6 +94,14 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
     var angulo by mutableStateOf(0f)
         private set
     private var giroJob: Job? = null
+
+    // ---------- PERSONAJE DE POKÉAPI (pantalla Movimiento) ----------
+    var personaje by mutableStateOf<Personaje?>(null)
+        private set
+    var cargandoPersonaje by mutableStateOf(false)
+        private set
+    var errorPersonaje by mutableStateOf<String?>(null)
+        private set
 
     val videojuegos: List<Videojuego> = videojuegosEjemplo
     val mejorasElegidas = mutableStateListOf<Mejora>()
@@ -355,12 +376,81 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---------- POKÉAPI (personaje de la pantalla Movimiento) ----------
+
+    // Hace un GET a PokéAPI y arma el personaje con lo que responde
+    fun buscarPersonaje(consulta: String) {
+        val q = consulta.trim().lowercase().replace(" ", "-")
+        if (q.isEmpty()) {
+            errorPersonaje = "Escribe un nombre o un número"
+            return
+        }
+        errorPersonaje = null
+        cargandoPersonaje = true
+        viewModelScope.launch {
+            try {
+                personaje = withContext(Dispatchers.IO) {
+                    val r = warframeClient.enviar("GET", "https://pokeapi.co/api/v2/pokemon/$q")
+                    if (r.codigo == 404) throw Exception("No existe ese personaje")
+                    if (r.codigo !in 200..299) throw Exception("Error ${r.codigo}")
+
+                    val j = JSONObject(r.cuerpo)
+
+                    // Tipos (fire, water, etc.)
+                    val tiposJson = j.getJSONArray("types")
+                    val tipos = (0 until tiposJson.length()).joinToString(", ") { i ->
+                        tiposJson.getJSONObject(i).getJSONObject("type").getString("name")
+                    }
+
+                    // Estadísticas: busca hp y attack
+                    var hp = 0
+                    var ataque = 0
+                    val stats = j.getJSONArray("stats")
+                    for (i in 0 until stats.length()) {
+                        val s = stats.getJSONObject(i)
+                        when (s.getJSONObject("stat").getString("name")) {
+                            "hp" -> hp = s.getInt("base_stat")
+                            "attack" -> ataque = s.getInt("base_stat")
+                        }
+                    }
+
+                    // Descarga el dibujo (sprite) del personaje
+                    val sprites = j.getJSONObject("sprites")
+                    val imagen = if (sprites.isNull("front_default")) null else {
+                        URL(sprites.getString("front_default")).openStream().use {
+                            BitmapFactory.decodeStream(it)
+                        }
+                    }
+
+                    Personaje(
+                        id = j.getInt("id"),
+                        nombre = j.getString("name"),
+                        tipos = tipos,
+                        hp = hp,
+                        ataque = ataque,
+                        imagen = imagen
+                    )
+                }
+            } catch (e: Exception) {
+                errorPersonaje = "No se pudo cargar: ${e.message}"
+            } finally {
+                cargandoPersonaje = false
+            }
+        }
+    }
+
+    fun personajeAleatorio() {
+        buscarPersonaje((1..898).random().toString())
+    }
+
     // ---------- NAVEGACIÓN Y BUILDS ----------
 
     fun explorar() { pantalla = Pantalla.VIDEOJUEGOS }
 
     // Botón "A api" de la barra
     fun irApi() {
+        respuestaTest = null
+        errorTest = null
         pantalla = Pantalla.TEST_API
     }
 
@@ -377,6 +467,12 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    // Botón "Mover" de la barra
+    fun irAMovimiento() {
+        pantalla = Pantalla.MOVIMIENTO
+        if (personaje == null && !cargandoPersonaje) buscarPersonaje("pikachu")
     }
 
     fun elegirJuego(j: Videojuego) {
@@ -437,6 +533,7 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
             Pantalla.MIS_BUILDS -> Pantalla.VIDEOJUEGOS
             Pantalla.TEST_API -> Pantalla.VIDEOJUEGOS
             Pantalla.GIRO -> Pantalla.VIDEOJUEGOS
+            Pantalla.MOVIMIENTO -> Pantalla.VIDEOJUEGOS
             Pantalla.VIDEOJUEGOS -> Pantalla.BIENVENIDA
             Pantalla.BIENVENIDA -> Pantalla.BIENVENIDA
         }

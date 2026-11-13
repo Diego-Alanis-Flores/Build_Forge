@@ -1,13 +1,20 @@
 package com.example.build_forge
 
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,16 +44,21 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -362,6 +375,161 @@ fun ColumnScope.PantallaGiro(vm: BuildViewModel) {
     ) { Text("Volver") }
 }
 
+// ---------- PANTALLA MOVIMIENTO: personaje de PokéAPI que se mueve con el teléfono ----------
+@Composable
+fun ColumnScope.PantallaMovimiento(vm: BuildViewModel) {
+    val context = LocalContext.current
+    var consulta by remember { mutableStateOf("") }
+
+    // Lo que mide el acelerómetro (m/s²) en cada eje
+    var ax by remember { mutableStateOf(0f) }
+    var ay by remember { mutableStateOf(0f) }
+    var hayAcelerometro by remember { mutableStateOf(true) }
+
+    // Posición del personaje: -1 (borde) a 1 (borde opuesto), 0 es el centro
+    var x by remember { mutableStateOf(0f) }
+    var y by remember { mutableStateOf(0f) }
+
+    // Se conecta al sensor al entrar y se desconecta al salir
+    DisposableEffect(Unit) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (sensor == null) {
+            hayAcelerometro = false
+            onDispose { }
+        } else {
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(e: SensorEvent) {
+                    ax = e.values[0]
+                    ay = e.values[1]
+                }
+                override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+            }
+            sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+            onDispose { sm.unregisterListener(listener) }
+        }
+    }
+
+    // Mueve al personaje como una bolita que rueda
+    LaunchedEffect(Unit) {
+        var vx = 0f
+        var vy = 0f
+        while (true) {
+            withFrameNanos { }
+            // AQUÍ CAMBIAS LA SENSIBILIDAD: 0.004f (más alto = más rápido)
+            vx += -ax * 0.008f
+            vy += ay * 0.008f
+            vx *= 0.85f
+            vy *= 0.85f
+            x += vx
+            y += vy
+            if (x > 1f) { x = 1f; vx = -vx * 0.3f }
+            if (x < -1f) { x = -1f; vx = -vx * 0.3f }
+            if (y > 1f) { y = 1f; vy = -vy * 0.3f }
+            if (y < -1f) { y = -1f; vy = -vy * 0.3f }
+        }
+    }
+
+    Text("Movimiento", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text("Personaje de PokéAPI. Inclina el teléfono para moverlo", color = Gris)
+    Spacer(Modifier.height(8.dp))
+
+    // Buscador: hace el GET a la API
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        OutlinedTextField(
+            value = consulta,
+            onValueChange = { consulta = it },
+            label = { Text("Nombre o número") },
+            singleLine = true,
+            shape = Esquinas,
+            modifier = Modifier.weight(1f)
+        )
+        Button(
+            onClick = { vm.buscarPersonaje(consulta) },
+            enabled = !vm.cargandoPersonaje,
+            shape = Esquinas
+        ) { Text("Buscar") }
+    }
+    Spacer(Modifier.height(4.dp))
+    OutlinedButton(
+        onClick = { vm.personajeAleatorio() },
+        enabled = !vm.cargandoPersonaje,
+        shape = Esquinas,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("Aleatorio") }
+    Spacer(Modifier.height(8.dp))
+
+    if (vm.cargandoPersonaje) CircularProgressIndicator()
+
+    val errorP = vm.errorPersonaje
+    if (errorP != null) Text(errorP, color = MaterialTheme.colorScheme.error)
+
+    if (!hayAcelerometro) {
+        Text("Este dispositivo no tiene acelerómetro.", color = MaterialTheme.colorScheme.error)
+    }
+
+    // Datos que regresó la API
+    val p = vm.personaje
+    if (p != null) {
+        Text(
+            "#${p.id} ${p.nombre.replaceFirstChar { it.uppercase() }}",
+            fontWeight = FontWeight.SemiBold,
+            color = Azul
+        )
+        Text("Tipo: ${p.tipos}   HP: ${p.hp}   Ataque: ${p.ataque}", color = Gris, fontSize = 12.sp)
+    }
+    Spacer(Modifier.height(8.dp))
+
+    // Zona de juego
+    BoxWithConstraints(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .clip(Esquinas)
+            .background(Panel)
+    ) {
+        val tamano = 96.dp
+        val rangoX = (maxWidth - tamano) / 2
+        val rangoY = (maxHeight - tamano) / 2
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(x = rangoX * x, y = rangoY * y)
+                .size(tamano),
+            contentAlignment = Alignment.Center
+        ) {
+            if (p?.imagen != null) {
+                Image(
+                    bitmap = p.imagen.asImageBitmap(),
+                    contentDescription = p.nombre,
+                    filterQuality = FilterQuality.None,
+                    modifier = Modifier.size(tamano)
+                )
+            } else {
+                Text("🤖", fontSize = 40.sp)
+            }
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = { x = 0f; y = 0f },
+            shape = Esquinas,
+            modifier = Modifier.weight(1f)
+        ) { Text("Centrar") }
+        OutlinedButton(
+            onClick = { vm.volver() },
+            shape = Esquinas,
+            modifier = Modifier.weight(1f)
+        ) { Text("Volver") }
+    }
+}
+
 // ---------- PANTALLA 5: TU ARMA, MEJORADA ----------
 @Composable
 fun ColumnScope.PantallaBuild(vm: BuildViewModel) {
@@ -445,17 +613,18 @@ fun ColumnScope.PantallaMisBuilds(vm: BuildViewModel) {
     }
 }
 
-// ---------- BARRA DE NAVEGACIÓN (Explorar, Mis builds, A api y Giro) ----------
+// ---------- BARRA DE NAVEGACIÓN (Explorar, Mis builds, A api, Giro y Mover) ----------
 @Composable
 fun BarraNavegacion(vm: BuildViewModel) {
     val enMisBuilds = vm.pantalla == Pantalla.MIS_BUILDS
     val enApi = vm.pantalla == Pantalla.TEST_API
     val enGiro = vm.pantalla == Pantalla.GIRO
+    val enMov = vm.pantalla == Pantalla.MOVIMIENTO
 
     NavigationBar(containerColor = Panel) {
         NavigationBarItem(
-            // Explorar se apaga cuando estás en cualquiera de las otras tres
-            selected = !enMisBuilds && !enApi && !enGiro,
+            // Explorar se apaga cuando estás en cualquiera de las otras
+            selected = !enMisBuilds && !enApi && !enGiro && !enMov,
             onClick = { vm.explorar() },
             icon = { Text("🔍") },
             label = { Text("Explorar") }
@@ -477,6 +646,12 @@ fun BarraNavegacion(vm: BuildViewModel) {
             onClick = { vm.irAGiro() },
             icon = { Text("🔄") },
             label = { Text("Giro") }
+        )
+        NavigationBarItem(
+            selected = enMov,
+            onClick = { vm.irAMovimiento() },
+            icon = { Text("🎮") },
+            label = { Text("Mover") }
         )
     }
 }
