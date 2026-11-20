@@ -19,18 +19,14 @@ data class StatsApi(
     val precision: Double,
     val cargador: Int,
     val multidisparo: Double,
-    val maestria: Int
+    val maestria: Int,
+    val desdeCache: Boolean = false   // true = datos guardados (no había internet)
 )
 
-// Respuesta de cualquier petición HTTP (para mostrarla en pantalla)
-data class RespuestaHttp(
-    val metodo: String,
-    val url: String,
-    val codigo: Int,
-    val cuerpo: String
-)
-
-class WarframeClient(private val baseUrl: String = "https://api.warframestat.us") {
+class WarframeClient(
+    private val baseUrl: String = "https://api.warframestat.us",
+    private val cache: CacheApi? = null
+) {
 
     // Método general: todas las peticiones pasan por aquí
     private fun sendRequest(method: String, path: String): Any {
@@ -81,33 +77,6 @@ class WarframeClient(private val baseUrl: String = "https://api.warframestat.us"
         return sendRequest("GET", "/warframes") as JSONArray
     }
 
-    // URL completa para pedir un arma
-    fun urlArma(nombre: String): String = baseUrl + "/weapons/" + codificar(nombre)
-
-    // Manda cualquier petición (GET, POST, PUT, DELETE) y regresa código + texto
-    fun enviar(metodo: String, urlCompleta: String, body: String? = null): RespuestaHttp {
-        val conexion = URL(urlCompleta).openConnection() as HttpURLConnection
-        try {
-            conexion.requestMethod = metodo
-            conexion.connectTimeout = 15000
-            conexion.readTimeout = 30000
-            conexion.setRequestProperty("Accept", "application/json")
-
-            if (body != null) {
-                conexion.doOutput = true
-                conexion.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                conexion.outputStream.use { it.write(body.toByteArray()) }
-            }
-
-            val codigo = conexion.responseCode
-            val flujo = if (codigo in 200..299) conexion.inputStream else conexion.errorStream
-            val texto = flujo?.bufferedReader()?.use { it.readText() } ?: ""
-            return RespuestaHttp(metodo, urlCompleta, codigo, texto)
-        } finally {
-            conexion.disconnect()
-        }
-    }
-
     // Convierte el JSON de un arma a StatsApi
     fun statsDesdeJson(j: JSONObject, nombre: String): StatsApi {
         return StatsApi(
@@ -126,7 +95,16 @@ class WarframeClient(private val baseUrl: String = "https://api.warframestat.us"
     }
 
     // Pide un arma y la convierte a StatsApi (lo que usa la pantalla de detalle)
+    // Si hay internet, guarda la respuesta; si no, usa la última que se guardó
     fun buscarStats(nombre: String): StatsApi {
-        return statsDesdeJson(getWeapon(nombre), nombre)
+        val clave = "warframe_" + nombre.trim()
+        return try {
+            val json = getWeapon(nombre)
+            cache?.guardar(clave, json.toString())
+            statsDesdeJson(json, nombre)
+        } catch (e: Exception) {
+            val guardado = cache?.leer(clave) ?: throw e
+            statsDesdeJson(JSONObject(guardado), nombre).copy(desdeCache = true)
+        }
     }
 }
