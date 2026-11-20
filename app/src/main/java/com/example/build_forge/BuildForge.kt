@@ -1,8 +1,6 @@
 package com.example.build_forge
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -11,26 +9,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 import org.mindrot.jbcrypt.BCrypt
 import java.io.File
-import java.net.URL
-
-// Personaje que regresa PokéAPI
-data class Personaje(
-    val id: Int,
-    val nombre: String,
-    val tipos: String,
-    val hp: Int,
-    val ataque: Int,
-    val imagen: Bitmap?
-)
 
 class BuildViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -69,38 +53,6 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
     var respuestaHttp by mutableStateOf<RespuestaHttp?>(null)
         private set
     var cargandoHttp by mutableStateOf(false)
-        private set
-
-    // ---------- ESTADO DE LA PANTALLA TEST API ----------
-    var respuestaTest by mutableStateOf<RespuestaHttp?>(null)
-        private set
-    var cargandoTest by mutableStateOf(false)
-        private set
-    var errorTest by mutableStateOf<String?>(null)
-        private set
-    var ultimoId by mutableStateOf("")
-        private set
-
-    // ---------- CONTADOR Y GIRO ----------
-    // AQUÍ CAMBIAS LA VELOCIDAD: milisegundos entre cada número
-    // (1000 = un número por segundo, 300 = más rápido, 2000 = más lento)
-    val velocidadMs = 1000
-
-    // Cuántos grados gira el óvalo cada vez que el contador cambia
-    private val gradosPorNumero = 45f
-
-    var contador by mutableStateOf(0)
-        private set
-    var angulo by mutableStateOf(0f)
-        private set
-    private var giroJob: Job? = null
-
-    // ---------- PERSONAJE DE POKÉAPI (pantalla Movimiento) ----------
-    var personaje by mutableStateOf<Personaje?>(null)
-        private set
-    var cargandoPersonaje by mutableStateOf(false)
-        private set
-    var errorPersonaje by mutableStateOf<String?>(null)
         private set
 
     val videojuegos: List<Videojuego> = videojuegosEjemplo
@@ -247,243 +199,13 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---------- TEST API (GET, POST, PUT, DELETE) ----------
-
-    // Acomoda el JSON para que se lea bien en pantalla (POST, PUT, DELETE)
-    private fun formatearJson(texto: String): String {
-        return try {
-            when (val v = JSONTokener(texto).nextValue()) {
-                is JSONObject -> v.toString(2)
-                is JSONArray -> v.toString(2)
-                else -> texto
-            }
-        } catch (e: Exception) {
-            texto
-        }
-    }
-
-    // Convierte un objeto JSON en texto bonito para el GET
-    private fun objetoBonito(o: JSONObject): String {
-        val sb = StringBuilder()
-        sb.appendLine("ID: ${o.optString("id")}")
-        sb.appendLine("Nombre: ${o.optString("name")}")
-
-        val data = o.optJSONObject("data")
-        if (data != null) {
-            val llaves = data.keys()
-            while (llaves.hasNext()) {
-                val k = llaves.next()
-                val etiqueta = if (k == "contenido") "Contenido" else k
-                sb.appendLine("$etiqueta: ${data.opt(k)}")
-            }
-        }
-
-        val creado = o.opt("createdAt")
-        if (creado is Number) {
-            val fecha = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
-                .format(java.util.Date(creado.toLong()))
-            sb.appendLine("Creado: $fecha")
-        } else if (creado != null) {
-            sb.appendLine("Creado: $creado")
-        }
-
-        return sb.toString().trim()
-    }
-
-    // Versión bonita del GET (un objeto o una lista)
-    private fun formatearBonito(texto: String): String {
-        return try {
-            when (val v = JSONTokener(texto).nextValue()) {
-                is JSONObject -> objetoBonito(v)
-                is JSONArray -> (0 until v.length()).joinToString("\n\n") { i ->
-                    "Objeto ${i + 1}\n" + objetoBonito(v.getJSONObject(i))
-                }
-                else -> texto
-            }
-        } catch (e: Exception) {
-            texto
-        }
-    }
-
-    fun enviarTest(metodo: String, id: String, titulo: String, cuerpo: String) {
-        errorTest = null
-        val idLimpio = id.trim()
-
-        // PUT y DELETE necesitan saber cuál objeto
-        if ((metodo == "PUT" || metodo == "DELETE") && idLimpio.isEmpty()) {
-            errorTest = "Escribe un ID para usar $metodo"
-            return
-        }
-
-        val base = "${warframeClient.urlPruebas}/objects"
-        val url = when (metodo) {
-            "GET" -> if (idLimpio.isEmpty()) base else "$base/$idLimpio"
-            "POST" -> base
-            else -> "$base/$idLimpio"
-        }
-
-        val body = if (metodo == "POST" || metodo == "PUT") {
-            JSONObject()
-                .put("name", titulo)
-                .put("data", JSONObject().put("contenido", cuerpo))
-                .toString()
-        } else null
-
-        cargandoTest = true
-        respuestaTest = null
-        viewModelScope.launch {
-            try {
-                val r = withContext(Dispatchers.IO) {
-                    // GET con ID: antes de mostrar, le agrega " xd" al contenido (con un PUT)
-                    if (metodo == "GET" && idLimpio.isNotEmpty()) {
-                        val previo = warframeClient.enviar("GET", url, null)
-                        if (previo.codigo in 200..299) {
-                            val obj = JSONObject(previo.cuerpo)
-                            val nombre = obj.optString("name")
-                            val data = obj.optJSONObject("data") ?: JSONObject()
-                            val actual = data.optString("contenido")
-                            // Solo lo agrega si todavía no lo tiene, para que no se repita
-                            if (!actual.endsWith(" xd")) {
-                                data.put("contenido", "$actual xd")
-                                val nuevoBody = JSONObject()
-                                    .put("name", nombre)
-                                    .put("data", data)
-                                    .toString()
-                                warframeClient.enviar("PUT", url, nuevoBody)
-                            }
-                        }
-                    }
-                    // Ahora sí, pide el objeto ya modificado
-                    warframeClient.enviar(metodo, url, body)
-                }
-                // Si el POST salió bien, guarda el ID nuevo
-                if (metodo == "POST" && r.codigo in 200..299) {
-                    try {
-                        ultimoId = JSONObject(r.cuerpo).optString("id", "")
-                    } catch (e: Exception) {
-                    }
-                }
-                respuestaTest = if (metodo == "GET" && r.codigo in 200..299) {
-                    r.copy(cuerpo = formatearBonito(r.cuerpo))   // GET: bonito
-                } else {
-                    r.copy(cuerpo = formatearJson(r.cuerpo))     // POST, PUT, DELETE: JSON normal
-                }
-            } catch (e: Exception) {
-                errorTest = "No se pudo enviar: ${e.message}"
-            } finally {
-                cargandoTest = false
-            }
-        }
-    }
-
-    // ---------- POKÉAPI (personaje de la pantalla Movimiento) ----------
-
-    // Hace un GET a PokéAPI y arma el personaje con lo que responde
-    fun buscarPersonaje(consulta: String) {
-        val q = consulta.trim().lowercase().replace(" ", "-")
-        if (q.isEmpty()) {
-            errorPersonaje = "Escribe un nombre o un número"
-            return
-        }
-        errorPersonaje = null
-        cargandoPersonaje = true
-        viewModelScope.launch {
-            try {
-                personaje = withContext(Dispatchers.IO) {
-                    val r = warframeClient.enviar("GET", "https://pokeapi.co/api/v2/pokemon/$q")
-                    if (r.codigo == 404) throw Exception("No existe ese personaje")
-                    if (r.codigo !in 200..299) throw Exception("Error ${r.codigo}")
-
-                    val j = JSONObject(r.cuerpo)
-
-                    // Tipos (fire, water, etc.)
-                    val tiposJson = j.getJSONArray("types")
-                    val tipos = (0 until tiposJson.length()).joinToString(", ") { i ->
-                        tiposJson.getJSONObject(i).getJSONObject("type").getString("name")
-                    }
-
-                    // Estadísticas: busca hp y attack
-                    var hp = 0
-                    var ataque = 0
-                    val stats = j.getJSONArray("stats")
-                    for (i in 0 until stats.length()) {
-                        val s = stats.getJSONObject(i)
-                        when (s.getJSONObject("stat").getString("name")) {
-                            "hp" -> hp = s.getInt("base_stat")
-                            "attack" -> ataque = s.getInt("base_stat")
-                        }
-                    }
-
-                    // Descarga el dibujo (sprite) del personaje
-                    val sprites = j.getJSONObject("sprites")
-                    val imagen = if (sprites.isNull("front_default")) null else {
-                        URL(sprites.getString("front_default")).openStream().use {
-                            BitmapFactory.decodeStream(it)
-                        }
-                    }
-
-                    Personaje(
-                        id = j.getInt("id"),
-                        nombre = j.getString("name"),
-                        tipos = tipos,
-                        hp = hp,
-                        ataque = ataque,
-                        imagen = imagen
-                    )
-                }
-            } catch (e: Exception) {
-                errorPersonaje = "No se pudo cargar: ${e.message}"
-            } finally {
-                cargandoPersonaje = false
-            }
-        }
-    }
-
-    fun personajeAleatorio() {
-        buscarPersonaje((1..898).random().toString())
-    }
-
     // ---------- NAVEGACIÓN Y BUILDS ----------
 
     fun explorar() { pantalla = Pantalla.VIDEOJUEGOS }
 
-    // Botón "A api" de la barra
-    fun irApi() {
-        respuestaTest = null
-        errorTest = null
-        pantalla = Pantalla.TEST_API
-    }
-
-    // Botón "Giro" de la barra
-    fun irAGiro() {
-        pantalla = Pantalla.GIRO
-        // Solo arranca una vez. Corre en el ViewModel, así que no se detiene al cambiar de pantalla
-        if (giroJob == null) {
-            giroJob = viewModelScope.launch {
-                while (true) {
-                    delay(velocidadMs.toLong())
-                    contador += 1
-                    angulo += gradosPorNumero
-                }
-            }
-        }
-    }
-
-    // Botón "Mover" de la barra
-    fun irAMovimiento() {
-        pantalla = Pantalla.MOVIMIENTO
-        if (personaje == null && !cargandoPersonaje) buscarPersonaje("pikachu")
-    }
-
     fun elegirJuego(j: Videojuego) {
         juego = j
-        if (j.nombre == NOMBRE_TEST_API) {
-            respuestaTest = null
-            errorTest = null
-            pantalla = Pantalla.TEST_API
-        } else {
-            pantalla = Pantalla.ARMAS
-        }
+        pantalla = Pantalla.ARMAS
     }
 
     fun elegirArma(a: Arma) {
@@ -531,9 +253,6 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
             Pantalla.DETALLE -> Pantalla.ARMAS
             Pantalla.BUILD -> Pantalla.DETALLE
             Pantalla.MIS_BUILDS -> Pantalla.VIDEOJUEGOS
-            Pantalla.TEST_API -> Pantalla.VIDEOJUEGOS
-            Pantalla.GIRO -> Pantalla.VIDEOJUEGOS
-            Pantalla.MOVIMIENTO -> Pantalla.VIDEOJUEGOS
             Pantalla.VIDEOJUEGOS -> Pantalla.BIENVENIDA
             Pantalla.BIENVENIDA -> Pantalla.BIENVENIDA
         }

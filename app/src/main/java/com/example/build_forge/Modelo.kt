@@ -1,10 +1,7 @@
 package com.example.build_forge
 
 // ---------- PANTALLAS ----------
-enum class Pantalla { BIENVENIDA, REGISTRO, VIDEOJUEGOS, ARMAS, DETALLE, BUILD, MIS_BUILDS, TEST_API, GIRO, MOVIMIENTO }
-
-// Nombre del "videojuego" especial para probar la API
-const val NOMBRE_TEST_API = "Test API"
+enum class Pantalla { BIENVENIDA, REGISTRO, VIDEOJUEGOS, ARMAS, DETALLE, BUILD, MIS_BUILDS }
 
 // ---------- MODEL (datos de ejemplo, luego se cambian por Room) ----------
 
@@ -68,9 +65,7 @@ val videojuegosEjemplo = listOf(
             Arma("Escopeta táctica", "Escopeta", Estadisticas(85, 30, 15, 55, 45), mejorasComunes),
             Arma("Pistola", "Pistola", Estadisticas(25, 70, 30, 80, 60), mejorasComunes)
         )
-    ),
-    // Lugar especial para probar GET, POST, PUT y DELETE
-    Videojuego(NOMBRE_TEST_API, emptyList())
+    )
 )
 
 // ---------- LÓGICA ----------
