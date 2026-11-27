@@ -8,7 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -22,9 +25,11 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
     // Archivo donde se guardan los usuarios (carpeta privada de la app)
     private val archivo = File(application.filesDir, "usuarios.json")
 
-    // Clientes de las APIs
-    // Carpeta donde se guardan las últimas respuestas de las APIs (para usarlas sin internet)
+    // Clientes de las APIs. Comparten un cache con las últimas respuestas (para usarlas sin internet)
     private val cache = CacheApi(File(application.filesDir, "cache_api"))
+
+    // Las builds de cada usuario se guardan en su propio archivo (sobreviven aunque cierres la app)
+    private val almacen = AlmacenBuilds(File(application.filesDir, "builds_usuarios"))
     private val warframeClient = WarframeClient(cache = cache)
     private val eldenClient = EldenRingClient(cache = cache)
     private val soulsClient = DarkSoulsClient(cache = cache)
@@ -36,12 +41,14 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
     var arma by mutableStateOf<Arma?>(null)
         private set
 
-    // Mensaje de error del login (null = no hay error)
+    // Mensajes de error del login y del registro (null = no hay error)
     var errorLogin by mutableStateOf<String?>(null)
         private set
-
-    // Mensaje de error del registro (null = no hay error)
     var errorRegistro by mutableStateOf<String?>(null)
+        private set
+
+    // Quién tiene la sesión iniciada (null = nadie). Las builds de abajo son SOLO de este usuario
+    var usuarioActual by mutableStateOf<String?>(null)
         private set
 
     // true cuando acaban de crear una cuenta (para mostrar aviso en el login)
@@ -49,14 +56,12 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     // ---------- ESTADO DE LAS APIS ----------
-    // Warframe
-    var statsApi by mutableStateOf<StatsApi?>(null)
+    // Solo una de las tres tiene datos a la vez, según el juego elegido
+    var statsApi by mutableStateOf<StatsApi?>(null)             // Warframe
         private set
-    // Elden Ring
-    var statsElden by mutableStateOf<StatsEldenApi?>(null)
+    var statsElden by mutableStateOf<StatsEldenApi?>(null)      // Elden Ring
         private set
-    // Dark Souls
-    var statsSouls by mutableStateOf<StatsSoulsApi?>(null)
+    var statsSouls by mutableStateOf<StatsSoulsApi?>(null)      // Dark Souls
         private set
     // Camino y nivel de mejora elegidos (Dark Souls). camino null = arma sin mejorar
     var caminoSouls by mutableStateOf<String?>(null)
@@ -68,17 +73,36 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var errorApi by mutableStateOf<String?>(null)
         private set
+    // Descripción del arma ya traducida al español (null = todavía no está lista)
+    var descripcionEs by mutableStateOf<String?>(null)
+        private set
 
-    val videojuegos: List<Videojuego> = videojuegosEjemplo
+    // Todas las armas salen del catálogo (assets/catalogo.json), no de una lista escrita a mano
+    // Son archivos grandes: se leen en segundo plano al abrir la app (ver "inicio") y el login espera a que estén listos
+    var videojuegos by mutableStateOf<List<Videojuego>>(emptyList())
+        private set
+    private var modsCatalogo: List<ModWarframe> = emptyList()
     val mejorasElegidas = mutableStateListOf<Mejora>()
-
-    // Mods elegidos (solo Warframe)
-    val modsElegidos = mutableStateListOf<ModWarframe>()
-    // Mejoras elegidas (solo Elden Ring)
-    val modsEldenElegidos = mutableStateListOf<ModElden>()
+    val modsElegidos = mutableStateListOf<ModWarframe>()        // solo Warframe
+    val modsEldenElegidos = mutableStateListOf<ModElden>()      // solo Elden Ring
     val buildsGuardadas = mutableStateListOf<Build>()
 
-    val maxMejoras = 5
+    // Límite de mejoras a la vez: depende del juego (Warframe 8 ranuras, los demás 5)
+    val maxMejoras: Int get() = juego?.maxMejoras ?: 5
+
+    // Warframe: solo los mods que sí caben en el arma elegida
+    // Se calcula una sola vez por arma (antes se volvía a filtrar toda la lista en cada recomposición)
+    private var modsDeArma: Arma? = null
+    private var modsDeArmaLista: List<ModWarframe> = emptyList()
+    val modsDisponibles: List<ModWarframe>
+        get() {
+            val a = arma ?: return emptyList()
+            if (a !== modsDeArma) {
+                modsDeArmaLista = modsCompatibles(a, modsCatalogo)
+                modsDeArma = a
+            }
+            return modsDeArmaLista
+        }
 
     // Posición de la build que se está modificando (null = es una build nueva)
     var editandoIndice by mutableStateOf<Int?>(null)
@@ -86,48 +110,50 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
     val editando: Boolean
         get() = editandoIndice != null
 
+    // Qué juego está elegido
+    val esWarframe: Boolean get() = juego?.nombre == "Warframe"
+    val esEldenRing: Boolean get() = juego?.nombre == "Elden Ring"
+    val esDarkSouls: Boolean get() = juego?.nombre == "Dark Souls"
+
+    // El juego elegido tiene API, y ya llegaron sus estadísticas
+    val tieneApi: Boolean get() = esWarframe || esEldenRing || esDarkSouls
+    val hayStats: Boolean get() = statsApi != null || statsElden != null || statsSouls != null
+
     // Estadísticas finales con las mejoras puestas
     val resultado: Estadisticas?
         get() = arma?.let { CalculadoraMejoras.calcular(it.base, mejorasElegidas) }
 
-    // true cuando el juego elegido es Warframe (usa la API y sus propios mods)
-    val esWarframe: Boolean
-        get() = juego?.nombre == "Warframe"
-
-    // true cuando el juego elegido es Elden Ring (usa su API para las estadísticas reales)
-    val esEldenRing: Boolean
-        get() = juego?.nombre == "Elden Ring"
-
-    // true cuando el juego elegido es Dark Souls (estadísticas reales de su API)
-    val esDarkSouls: Boolean
-        get() = juego?.nombre == "Dark Souls"
-
-    // Estadísticas reales de la API con los mods puestos
     val resultadoApi: StatsApi?
         get() = statsApi?.let { CalculadoraWarframe.calcular(it, modsElegidos) }
 
-    // Estadísticas reales de Elden Ring con las mejoras puestas
     val resultadoElden: StatsEldenApi?
         get() = statsElden?.let { CalculadoraElden.calcular(it, modsEldenElegidos) }
 
     // Daño real de Dark Souls con el camino y nivel elegidos (null = sin mejorar)
     val resultadoSouls: NivelSouls?
-        get() {
-            val s = statsSouls ?: return null
-            val c = caminoSouls ?: return null
-            return s.mejoras[c]?.firstOrNull { it.nivel == nivelSouls }
-        }
+        get() = caminoSouls?.let { c -> statsSouls?.mejoras?.get(c)?.firstOrNull { it.nivel == nivelSouls } }
 
     // ---------- USUARIOS EN JSON + BCRYPT ----------
 
-    init {
-        // Si el archivo no existe todavía, lo crea con el usuario admin / 123
-        if (!archivo.exists()) {
-            val lista = JSONArray()
-            lista.put(crearUsuarioJson("admin", "123"))
-            guardarUsuarios(lista)
+    // Trabajo de arranque en segundo plano: crea el admin la primera vez y lee los catálogos.
+    // Así la app abre rápido aunque el celular sea modesto. El login espera a que termine (inicio.join()).
+    private val inicio: Job = viewModelScope.launch(Dispatchers.IO) {
+        if (!archivo.exists()) guardarUsuarios(JSONArray().put(crearUsuarioJson("admin", "123")))
+        val catalogo = cargarCatalogo(application)
+        val mods = cargarModsWarframe(application)
+        withContext(Dispatchers.Main) {
+            modsCatalogo = mods
+            videojuegos = catalogo
         }
     }
+
+    // Trabajos de red en curso: al pedir otra arma se cancelan los anteriores (así no llegan datos de un arma vieja)
+    private var trabajoStats: Job? = null
+    private var trabajoTraduccion: Job? = null
+
+    // true mientras se revisa la contraseña (bcrypt es lento a propósito, así que va fuera del hilo principal)
+    var verificando by mutableStateOf(false)
+        private set
 
     // Convierte la contraseña en hash bcrypt y arma el objeto JSON del usuario
     private fun crearUsuarioJson(usuario: String, contrasena: String): JSONObject {
@@ -137,61 +163,104 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         return JSONObject().put("usuario", usuario).put("hash", hash)
     }
 
-    private fun leerUsuarios(): JSONArray {
-        if (!archivo.exists()) return JSONArray()
-        return try {
-            JSONArray(archivo.readText())
-        } catch (e: Exception) {
-            JSONArray()
-        }
-    }
+    private fun leerUsuarios(): JSONArray =
+        try { JSONArray(archivo.readText()) } catch (e: Exception) { JSONArray() }
 
-    private fun guardarUsuarios(lista: JSONArray) {
-        archivo.writeText(lista.toString(2))
-    }
+    private fun guardarUsuarios(lista: JSONArray) = archivo.writeText(lista.toString(2))
 
-    // Revisa usuario y contraseña contra el JSON. Si están bien, entra a la app
+    // Pasa el JSONArray a una lista normal para poder usar any { }
+    private fun JSONArray.usuarios() = (0 until length()).map { getJSONObject(it) }
+
+    // Revisa usuario y contraseña contra el JSON. Si están bien, entra a la app y carga SUS builds
     fun iniciarSesion(usuario: String, contrasena: String) {
+        if (verificando) return
         val nombre = usuario.trim()
-        val lista = leerUsuarios()
-        var entro = false
-        for (i in 0 until lista.length()) {
-            val u = lista.getJSONObject(i)
-            val mismoUsuario = u.getString("usuario").equals(nombre, ignoreCase = true)
-            if (mismoUsuario && BCrypt.checkpw(contrasena, u.getString("hash"))) {
-                entro = true
-                break
+        verificando = true
+        viewModelScope.launch {
+            try {
+                inicio.join()
+                val encontrado = withContext(Dispatchers.Default) {
+                    leerUsuarios().usuarios().firstOrNull {
+                        it.getString("usuario").equals(nombre, ignoreCase = true) &&
+                                BCrypt.checkpw(contrasena, it.getString("hash"))
+                    }
+                }
+                cuentaCreada = false
+                if (encontrado == null) {
+                    errorLogin = "Nombre o contraseña equivocada"
+                    return@launch
+                }
+                errorLogin = null
+                val dueno = encontrado.getString("usuario")
+                val builds = withContext(Dispatchers.IO) { almacen.leer(dueno, videojuegos) }
+                usuarioActual = dueno
+                limpiarSeleccion()
+                buildsGuardadas.clear()
+                buildsGuardadas.addAll(builds)
+                pantalla = Pantalla.VIDEOJUEGOS
+            } finally {
+                verificando = false
             }
         }
-        if (entro) {
-            errorLogin = null
-            cuentaCreada = false
-            pantalla = Pantalla.VIDEOJUEGOS
-        } else {
-            cuentaCreada = false
-            errorLogin = "Nombre o contraseña equivocada"
-        }
+    }
+
+    // Cierra la sesión: se vacían las builds de la pantalla (siguen guardadas en el archivo de ese usuario)
+    fun cerrarSesion() {
+        trabajoStats?.cancel()
+        trabajoTraduccion?.cancel()
+        usuarioActual = null
+        buildsGuardadas.clear()
+        limpiarSeleccion()
+        juego = null
+        arma = null
+        statsApi = null
+        statsElden = null
+        statsSouls = null
+        errorApi = null
+        descripcionEs = null
+        cargandoApi = false
+        errorLogin = null
+        cuentaCreada = false
+        pantalla = Pantalla.BIENVENIDA
+    }
+
+    // Guarda en el archivo del usuario actual todas sus builds
+    private fun guardarEnDisco() {
+        usuarioActual?.let { almacen.guardar(it, buildsGuardadas.toList(), videojuegos) }
     }
 
     // Crea un usuario nuevo y lo guarda en el JSON
     fun registrarUsuario(usuario: String, contrasena: String) {
+        if (verificando) return
         val nombre = usuario.trim()
         if (nombre.isEmpty() || contrasena.isEmpty()) {
             errorRegistro = "Llena el usuario y la contraseña"
             return
         }
-        val lista = leerUsuarios()
-        for (i in 0 until lista.length()) {
-            if (lista.getJSONObject(i).getString("usuario").equals(nombre, ignoreCase = true)) {
-                errorRegistro = "Ese usuario ya existe"
-                return
+        verificando = true
+        viewModelScope.launch {
+            try {
+                inicio.join()
+                val creado = withContext(Dispatchers.Default) {
+                    val lista = leerUsuarios()
+                    if (lista.usuarios().any { it.getString("usuario").equals(nombre, ignoreCase = true) }) {
+                        false
+                    } else {
+                        guardarUsuarios(lista.put(crearUsuarioJson(nombre, contrasena)))
+                        true
+                    }
+                }
+                if (creado) {
+                    errorRegistro = null
+                    cuentaCreada = true
+                    pantalla = Pantalla.BIENVENIDA
+                } else {
+                    errorRegistro = "Ese usuario ya existe"
+                }
+            } finally {
+                verificando = false
             }
         }
-        lista.put(crearUsuarioJson(nombre, contrasena))
-        guardarUsuarios(lista)
-        errorRegistro = null
-        cuentaCreada = true
-        pantalla = Pantalla.BIENVENIDA
     }
 
     fun irARegistro() {
@@ -207,86 +276,66 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         cuentaCreada = false
     }
 
-    // ---------- API DE WARFRAME (solo GET) ----------
+    // ---------- APIS (solo GET) ----------
 
     // Mensaje para el usuario cuando falla una API
-    private fun mensajeError(e: Exception): String {
-        return if (e is IOException) {
-            // Sin internet y sin nada guardado de esta arma
-            "Sin conexión a internet y todavía no hay datos guardados de esta arma"
-        } else {
-            "No se pudo cargar: ${e.message}"
-        }
+    private fun mensajeError(e: Exception) =
+        if (e is IOException) "Sin conexión a internet y todavía no hay datos guardados de esta arma"
+        else "No se pudo cargar: ${e.message}"
+
+    // Pide las estadísticas al cliente del juego que está elegido
+    private fun pedirStats(a: Arma): Any = when {
+        esWarframe -> warframeClient.buscarStats(a.nombre)
+        esEldenRing -> eldenClient.buscarStats(a.nombreApi, escudo = a.grupo == "Escudo")
+        else -> soulsClient.buscarStats(a.nombreApi)
     }
 
-    // Warframe: pide las estadísticas reales del arma en segundo plano
-    private fun cargarStatsApi(nombre: String) {
+    // Pide las estadísticas reales del arma en segundo plano (Warframe, Elden Ring o Dark Souls)
+    private fun cargarStats(a: Arma) {
+        trabajoStats?.cancel()
+        trabajoTraduccion?.cancel()
         statsApi = null
         statsElden = null
         statsSouls = null
         errorApi = null
-        cargandoApi = true
-        viewModelScope.launch {
+        descripcionEs = null
+        cargandoApi = tieneApi
+        if (!tieneApi) return
+        trabajoStats = viewModelScope.launch {
             try {
-                statsApi = withContext(Dispatchers.IO) {
-                    warframeClient.buscarStats(nombre)
+                val r = withContext(Dispatchers.IO) { pedirStats(a) }
+                when (r) {
+                    is StatsApi -> statsApi = r
+                    is StatsEldenApi -> statsElden = r
+                    is StatsSoulsApi -> statsSouls = r
                 }
+                (r as? StatsBase)?.let { traducirDescripcion(a, it.descripcion) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorApi = mensajeError(e)
             } finally {
-                cargandoApi = false
+                if (isActive) cargandoApi = false   // si lo cancelaron, ya hay otra petición que se encarga
             }
         }
     }
 
-    // Elden Ring: pide las estadísticas reales del arma en segundo plano
-    private fun cargarStatsElden(nombreApi: String) {
-        statsApi = null
-        statsElden = null
-        statsSouls = null
-        errorApi = null
-        cargandoApi = true
-        viewModelScope.launch {
-            try {
-                statsElden = withContext(Dispatchers.IO) {
-                    eldenClient.buscarStats(nombreApi)
-                }
-            } catch (e: Exception) {
-                errorApi = mensajeError(e)
-            } finally {
-                cargandoApi = false
+    // Traduce la descripción al español en segundo plano; la traducción se guarda para no repetirla
+    private fun traducirDescripcion(a: Arma, texto: String) {
+        if (texto.isBlank()) return
+        trabajoTraduccion = viewModelScope.launch {
+            val clave = "trad_${a.nombreApi}_${texto.hashCode()}"
+            val guardada = withContext(Dispatchers.IO) { cache.leer(clave) }
+            val traducida = guardada ?: Traductor.traducir(texto)?.also {
+                withContext(Dispatchers.IO) { cache.guardar(clave, it) }
             }
-        }
-    }
-
-    // Dark Souls: pide las estadísticas reales del arma en segundo plano
-    private fun cargarStatsSouls(nombreApi: String) {
-        statsApi = null
-        statsElden = null
-        statsSouls = null
-        errorApi = null
-        cargandoApi = true
-        viewModelScope.launch {
-            try {
-                statsSouls = withContext(Dispatchers.IO) {
-                    soulsClient.buscarStats(nombreApi)
-                }
-            } catch (e: Exception) {
-                errorApi = mensajeError(e)
-            } finally {
-                cargandoApi = false
-            }
+            if (arma == a) descripcionEs = traducida   // si ya cambió de arma, se descarta
         }
     }
 
     // Vuelve a pedir las estadísticas del arma actual (por si falló el internet)
     fun reintentarApi() {
-        val a = arma ?: return
-        when {
-            esEldenRing -> cargarStatsElden(a.nombreApi)
-            esDarkSouls -> cargarStatsSouls(a.nombreApi)
-            else -> cargarStatsApi(a.nombre)
-        }
+        arma?.let { cargarStats(it) }
     }
 
     // ---------- NAVEGACIÓN Y BUILDS ----------
@@ -304,64 +353,72 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
     fun elegirArma(a: Arma) {
         arma = a
         pantalla = Pantalla.DETALLE
-        // Solo Warframe y Elden Ring tienen API
-        when (juego?.nombre) {
-            "Warframe" -> cargarStatsApi(a.nombre)
-            "Elden Ring" -> cargarStatsElden(a.nombreApi)
-            "Dark Souls" -> cargarStatsSouls(a.nombreApi)
-            else -> {
-                statsApi = null
-                statsElden = null
-                statsSouls = null
-                errorApi = null
-                cargandoApi = false
-            }
-        }
+        cargarStats(a)
     }
 
-    fun irAConfigurar() {
+    // Borra todo lo que se había elegido para empezar una build limpia
+    private fun limpiarSeleccion() {
         mejorasElegidas.clear()
         modsElegidos.clear()
         modsEldenElegidos.clear()
         caminoSouls = null
         nivelSouls = 0
         editandoIndice = null
+    }
+
+    fun irAConfigurar() {
+        limpiarSeleccion()
         pantalla = Pantalla.BUILD
     }
 
-    fun alternarMejora(m: Mejora) {
-        if (m in mejorasElegidas) {
-            mejorasElegidas.remove(m)
-        } else if (mejorasElegidas.size < maxMejoras) {
-            mejorasElegidas.add(m)
-        }
+    // Si ya estaba elegida la quita; si no, la agrega (máximo maxMejoras)
+    private fun <T> alternar(lista: MutableList<T>, item: T) {
+        if (!lista.remove(item) && lista.size < maxMejoras) lista.add(item)
+    }
+
+    fun alternarMejora(m: Mejora) = alternar(mejorasElegidas, m)
+
+    // Por qué un mod no se puede poner ahora (null = sí se puede)
+    fun motivoBloqueoMod(m: ModWarframe): String? {
+        if (m in modsElegidos) return null
+        modsElegidos.firstOrNull { m.chocaCon(it) }?.let { return "No va junto con ${it.nombre}" }
+        return if (modsElegidos.size >= maxMejoras) "Ranuras llenas" else null
+    }
+
+    fun motivoBloqueoElden(m: ModElden): String? {
+        if (m in modsEldenElegidos) return null
+        modsEldenElegidos.firstOrNull { m.chocaCon(it) }?.let { return "No va junto con ${it.nombre}" }
+        return if (modsEldenElegidos.size >= maxMejoras) "Mejoras llenas" else null
     }
 
     fun alternarMod(m: ModWarframe) {
-        if (m in modsElegidos) {
-            modsElegidos.remove(m)
-        } else if (modsElegidos.size < maxMejoras) {
-            modsElegidos.add(m)
-        }
+        if (motivoBloqueoMod(m) == null) alternar(modsElegidos, m)
+    }
+
+    // Pone el mod con el rango elegido (si ya estaba puesto, solo le cambia el rango)
+    fun ponerMod(m: ModWarframe, rango: Int) {
+        val nuevo = m.copy(rango = rango)
+        val i = modsElegidos.indexOf(m)
+        if (i >= 0) modsElegidos[i] = nuevo
+        else if (motivoBloqueoMod(m) == null && modsElegidos.size < maxMejoras) modsElegidos.add(nuevo)
+    }
+
+    fun quitarMod(m: ModWarframe) {
+        modsElegidos.remove(m)
+    }
+
+    fun alternarModElden(m: ModElden) {
+        if (motivoBloqueoElden(m) == null) alternar(modsEldenElegidos, m)
     }
 
     // Dark Souls: elige un camino de mejora (null = sin mejorar) y pone su nivel más alto
     fun elegirCaminoSouls(camino: String?) {
         caminoSouls = camino
-        nivelSouls = if (camino == null) 0
-        else statsSouls?.mejoras?.get(camino)?.maxOfOrNull { it.nivel } ?: 0
+        nivelSouls = camino?.let { c -> statsSouls?.mejoras?.get(c)?.maxOfOrNull { it.nivel } } ?: 0
     }
 
     fun elegirNivelSouls(nivel: Int) {
         nivelSouls = nivel
-    }
-
-    fun alternarModElden(m: ModElden) {
-        if (m in modsEldenElegidos) {
-            modsEldenElegidos.remove(m)
-        } else if (modsEldenElegidos.size < maxMejoras) {
-            modsEldenElegidos.add(m)
-        }
     }
 
     // Abre una build guardada para modificarla otra vez
@@ -369,19 +426,13 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         val b = buildsGuardadas.getOrNull(indice) ?: return
         juego = videojuegos.firstOrNull { b.arma in it.armas } ?: juego
         arma = b.arma
-        mejorasElegidas.clear()
-        mejorasElegidas.addAll(b.mejoras)
-        modsElegidos.clear()
-        modsElegidos.addAll(b.mods)
-        modsEldenElegidos.clear()
-        modsEldenElegidos.addAll(b.modsElden)
+        mejorasElegidas.apply { clear(); addAll(b.mejoras) }
+        modsElegidos.apply { clear(); addAll(b.mods) }
+        modsEldenElegidos.apply { clear(); addAll(b.modsElden) }
         caminoSouls = b.soulsCamino
         nivelSouls = b.soulsNivel
         editandoIndice = indice
-        // Warframe y Elden Ring: vuelve a pedir las estadísticas reales del arma
-        if (esWarframe) cargarStatsApi(b.arma.nombre)
-        if (esEldenRing) cargarStatsElden(b.arma.nombreApi)
-        if (esDarkSouls) cargarStatsSouls(b.arma.nombreApi)
+        cargarStats(b.arma)   // vuelve a pedir las estadísticas reales del arma
         pantalla = Pantalla.BUILD
     }
 
@@ -389,38 +440,24 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         val a = arma ?: return
         val indice = editandoIndice
         // Si estamos modificando, se conserva el nombre de la build
-        val nombre = if (indice != null) {
-            buildsGuardadas[indice].nombre
-        } else {
-            "Mi ${a.nombre} #${buildsGuardadas.size + 1}"
-        }
-        val nueva = if (esWarframe) {
+        val nombre = indice?.let { buildsGuardadas[it].nombre } ?: "Mi ${a.nombre} #${buildsGuardadas.size + 1}"
+        val nueva = when {
             // Warframe: se guardan los mods y las estadísticas finales calculadas
-            val final = resultadoApi ?: return
-            Build(nombre, a, emptyList(), modsElegidos.toList(), final)
-        } else if (esEldenRing) {
+            esWarframe -> Build(nombre, a, emptyList(), modsElegidos.toList(), resultadoApi ?: return)
             // Elden Ring: se guardan las mejoras y el ataque final calculado
-            val final = resultadoElden ?: return
-            Build(nombre, a, emptyList(), modsElden = modsEldenElegidos.toList(), statsEldenFinal = final)
-        } else if (esDarkSouls) {
+            esEldenRing -> Build(nombre, a, emptyList(), modsElden = modsEldenElegidos.toList(),
+                statsEldenFinal = resultadoElden ?: return)
             // Dark Souls: se guarda el camino, el nivel y el daño real resultante
-            val s = statsSouls ?: return
-            val dano = resultadoSouls?.dano ?: s.dano
-            Build(nombre, a, emptyList(), soulsCamino = caminoSouls, soulsNivel = nivelSouls, soulsDano = dano)
-        } else {
-            Build(nombre, a, mejorasElegidas.toList())
+            esDarkSouls -> {
+                val s = statsSouls ?: return
+                Build(nombre, a, emptyList(), soulsCamino = caminoSouls, soulsNivel = nivelSouls,
+                    soulsDano = resultadoSouls?.dano ?: s.dano)
+            }
+            else -> Build(nombre, a, mejorasElegidas.toList())
         }
-        if (indice != null) {
-            buildsGuardadas[indice] = nueva
-        } else {
-            buildsGuardadas.add(nueva)
-        }
-        editandoIndice = null
-        mejorasElegidas.clear()
-        modsElegidos.clear()
-        modsEldenElegidos.clear()
-        caminoSouls = null
-        nivelSouls = 0
+        if (indice != null) buildsGuardadas[indice] = nueva else buildsGuardadas.add(nueva)
+        guardarEnDisco()
+        limpiarSeleccion()
         pantalla = Pantalla.MIS_BUILDS
     }
 
@@ -431,16 +468,22 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
 
     // Botón "atrás": regresa a la pantalla anterior
     fun volver() {
+        // "Atrás" desde el inicio = cerrar sesión (así otro usuario puede entrar y ver solo sus builds)
+        if (pantalla == Pantalla.VIDEOJUEGOS) {
+            cerrarSesion()
+            return
+        }
         // Si estaba modificando una build, regresa a Mis builds
-        if (pantalla == Pantalla.BUILD && editandoIndice != null) {
-            editandoIndice = null
-            mejorasElegidas.clear()
-            modsElegidos.clear()
-            modsEldenElegidos.clear()
-            caminoSouls = null
-            nivelSouls = 0
+        if (pantalla == Pantalla.BUILD && editando) {
+            limpiarSeleccion()
             pantalla = Pantalla.MIS_BUILDS
             return
+        }
+        // Si sale del detalle, ya no hace falta lo que estaba descargando
+        if (pantalla == Pantalla.DETALLE) {
+            trabajoStats?.cancel()
+            trabajoTraduccion?.cancel()
+            cargandoApi = false
         }
         pantalla = when (pantalla) {
             Pantalla.REGISTRO -> Pantalla.BIENVENIDA
@@ -451,5 +494,10 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
             Pantalla.VIDEOJUEGOS -> Pantalla.BIENVENIDA
             Pantalla.BIENVENIDA -> Pantalla.BIENVENIDA
         }
+    }
+
+    // Al cerrarse la app se libera el modelo de traducción (ocupa memoria)
+    override fun onCleared() {
+        Traductor.cerrar()
     }
 }

@@ -11,26 +11,24 @@ class CacheApi(private val carpeta: File) {
     }
 
     // Convierte la clave en un nombre de archivo seguro: "elden_uchigatana" -> elden_uchigatana.json
-    private fun archivo(clave: String): File {
-        val limpia = clave.lowercase().replace(Regex("[^a-z0-9_-]"), "_")
-        return File(carpeta, "$limpia.json")
-    }
+    private fun archivo(clave: String) =
+        File(carpeta, clave.lowercase().replace(Regex("[^a-z0-9_-]"), "_") + ".json")
 
+    // Si no se puede guardar no pasa nada: la app sigue funcionando
     fun guardar(clave: String, texto: String) {
-        try {
-            archivo(clave).writeText(texto)
-        } catch (e: Exception) {
-            // Si no se puede guardar no pasa nada: la app sigue funcionando
-        }
+        runCatching { archivo(clave).writeText(texto) }
     }
 
     // Regresa el texto guardado, o null si no hay nada guardado de esa arma
-    fun leer(clave: String): String? {
-        return try {
-            val f = archivo(clave)
-            if (f.exists()) f.readText() else null
-        } catch (e: Exception) {
-            null
-        }
-    }
+    fun leer(clave: String): String? =
+        runCatching { archivo(clave).takeIf { it.exists() }?.readText() }.getOrNull()
 }
+
+// Pide la respuesta a internet y la guarda. Si falla, usa la última que se guardó.
+// Regresa el texto y un true si vino del cache (sin internet).
+fun CacheApi?.pedirConRespaldo(clave: String, pedir: () -> String): Pair<String, Boolean> =
+    try {
+        Pair(pedir().also { this?.guardar(clave, it) }, false)
+    } catch (e: Exception) {
+        Pair(this?.leer(clave) ?: throw e, true)
+    }
