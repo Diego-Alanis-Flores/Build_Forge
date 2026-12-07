@@ -19,6 +19,14 @@ class CacheApi(private val carpeta: File) {
         runCatching { archivo(clave).writeText(texto) }
     }
 
+    // Cuánto ocupan en total los datos guardados (en bytes)
+    fun tamano(): Long = carpeta.listFiles()?.sumOf { it.length() } ?: 0L
+
+    // Borra todos los datos guardados de las armas (se vuelven a guardar al abrirlas con internet)
+    fun limpiar() {
+        carpeta.listFiles()?.forEach { runCatching { it.delete() } }
+    }
+
     // Regresa el texto guardado, o null si no hay nada guardado de esa arma
     fun leer(clave: String): String? =
         runCatching { archivo(clave).takeIf { it.exists() }?.readText() }.getOrNull()

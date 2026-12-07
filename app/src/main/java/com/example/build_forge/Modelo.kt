@@ -3,7 +3,7 @@ package com.example.build_forge
 import androidx.compose.runtime.Immutable
 
 // ---------- PANTALLAS ----------
-enum class Pantalla { BIENVENIDA, REGISTRO, VIDEOJUEGOS, ARMAS, DETALLE, BUILD, MIS_BUILDS }
+enum class Pantalla { BIENVENIDA, REGISTRO, VIDEOJUEGOS, ARMAS, DETALLE, BUILD, MIS_BUILDS, AJUSTES }
 
 // ---------- MODEL (datos de ejemplo, luego se cambian por Room) ----------
 

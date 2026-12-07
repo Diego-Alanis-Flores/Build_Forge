@@ -41,9 +41,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -56,6 +59,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,6 +88,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -434,39 +440,214 @@ fun ColumnScope.PantallaBuildSouls(vm: BuildViewModel) {
     }
 }
 
+// Color de cada camino de mejora (en las fichas, el deslizador y el nivel)
+fun colorCaminoSouls(camino: String?): Color = when (camino) {
+    "standard" -> Color(0xFFC9D1D9)
+    "crystal" -> Color(0xFF7FD6F0)
+    "raw" -> Color(0xFFC49A6C)
+    "magic" -> Color(0xFF58A6FF)
+    "enchanted" -> Color(0xFFB48EFF)
+    "divine" -> Color(0xFFF0D264)
+    "occult" -> Color(0xFF9D7BD8)
+    "fire" -> Color(0xFFE5603A)
+    "chaos" -> Color(0xFFD9472B)
+    "lightning" -> Color(0xFFE3C541)
+    else -> Gris
+}
+
+private fun colorDanoSouls(tipo: String): Color = when (tipo) {
+    "Físico" -> Color(0xFFC9D1D9)
+    "Mágico" -> ColorMulti
+    "Rayo" -> ColorCritico
+    "Fuego" -> ColorDano
+    else -> Gris
+}
+
+// Fichas con color propio (cada camino de Dark Souls tiene el suyo)
+@Composable
+fun <T> FilaChipsColor(
+    opciones: List<T>,
+    seleccionada: (T) -> Boolean,
+    etiqueta: (T) -> String,
+    color: (T) -> Color,
+    onClick: (T) -> Unit
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState())
+    ) {
+        opciones.forEach {
+            val c = color(it)
+            FilterChip(
+                selected = seleccionada(it),
+                onClick = { onClick(it) },
+                label = { Text(etiqueta(it)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    labelColor = c.copy(alpha = 0.8f),
+                    selectedContainerColor = c.copy(alpha = 0.28f),
+                    selectedLabelColor = c
+                )
+            )
+        }
+    }
+}
+
+// Barra de un tipo de daño: la parte llena es el daño actual y la rayita blanca marca el daño sin mejorar
+@Composable
+private fun BarraDanoSouls(ahora: Int, antes: Int, tope: Int, color: Color, modifier: Modifier) {
+    val escala = tope * 1.1f
+    val relleno by animateFloatAsState((ahora / escala).coerceIn(0f, 1f), tween(300), label = "barraDano")
+    val marca = (antes / escala).coerceIn(0f, 1f)
+    Box(modifier.height(10.dp).clip(RoundedCornerShape(50)).background(Borde)) {
+        Box(Modifier.fillMaxWidth(relleno).fillMaxHeight().clip(RoundedCornerShape(50)).background(color))
+        if (antes != ahora && antes > 0) {
+            Box(Modifier.fillMaxWidth(marca).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.width(2.dp).fillMaxHeight().background(Color.White))
+            }
+        }
+    }
+}
+
+// Tarjeta con el daño total en grande y una barra por cada tipo de daño
+@Composable
+private fun TarjetaDanoSouls(base: StatsSoulsApi, actual: NivelSouls?, tope: Int) {
+    val ahora = actual?.dano ?: base.dano
+    val totalAntes = base.dano.values.sum()
+    val totalAhora = ahora.values.sum()
+    val dif = totalAhora - totalAntes
+    Tarjeta("Daño") {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("$totalAhora", fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, color = if (dif > 0) Verde else Color.White)
+            if (dif != 0) {
+                Text(
+                    "  ${if (dif > 0) "+" else ""}$dif",
+                    color = if (dif > 0) Verde else Rojo, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 7.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text("daño total", color = Gris, modifier = Modifier.padding(bottom = 7.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            base.dano.keys.forEach { tipo ->
+                val antes = base.dano[tipo] ?: 0
+                val ya = ahora[tipo] ?: 0
+                if (tipo == "Físico" || antes > 0 || ya > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tipo, color = Gris, fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                        BarraDanoSouls(ya, antes, tope, colorDanoSouls(tipo), Modifier.weight(1f))
+                        Text("$ya", fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pastillas cortas tipo "Fue C" o "Des 14"
+@Composable
+private fun Pastillas(datos: List<Pair<String, String>>, vacio: String) {
+    if (datos.isEmpty()) {
+        TextoGris(vacio)
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        datos.forEach { (nombre, valor) ->
+            Text(
+                "$nombre $valor", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(Borde).padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DatoChico(nombre: String, valor: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(nombre, color = Gris, fontSize = 11.sp)
+        Text(valor, fontWeight = FontWeight.Bold)
+    }
+}
+
 @Composable
 fun ColumnScope.ContenidoSouls(vm: BuildViewModel, base: StatsSoulsApi) {
     val camino = vm.caminoSouls
+    val niveles = camino?.let { base.mejoras[it] }.orEmpty()
+    val actual = vm.resultadoSouls
+    val colorCamino = if (camino == null) Azul else colorCaminoSouls(camino)
+    // El daño más alto de cualquier tipo, en cualquier camino y nivel: sirve de escala para las barras
+    val tope = remember(base) {
+        maxOf(
+            base.dano.values.maxOrNull() ?: 0,
+            base.mejoras.values.maxOfOrNull { l -> l.maxOfOrNull { n -> n.dano.values.maxOrNull() ?: 0 } ?: 0 } ?: 0,
+            1
+        )
+    }
 
     Box(Modifier.weight(1f).fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight().verticalScroll(rememberScrollState())) {
-            Text("Camino de mejora", fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            // El null de la lista es la opción "Sin mejorar"
-            FilaChips(
-                opciones = listOf<String?>(null) + base.mejoras.keys,
-                seleccionada = { camino == it },
-                etiqueta = { if (it == null) "Sin mejorar" else nombreCaminoSouls(it) },
-                onClick = { vm.elegirCaminoSouls(it) }
-            )
-
-            if (camino != null) {
-                Spacer(Modifier.height(16.dp))
-                val tope = base.mejoras[camino]?.maxOfOrNull { it.nivel }
-                Text("Nivel (máximo +${tope ?: 0} en este camino)", fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                FilaChips(
-                    opciones = base.mejoras[camino].orEmpty(),
-                    seleccionada = { vm.nivelSouls == it.nivel },
-                    etiqueta = { "+${it.nivel}" },
-                    onClick = { vm.elegirNivelSouls(it.nivel) }
-                )
+        Column(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 56.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1) Camino y nivel de mejora
+            Tarjeta("Camino de mejora") {
+                if (base.mejoras.isEmpty()) {
+                    TextoGris("Esta arma no se puede mejorar")
+                } else {
+                    // El null de la lista es la opción "Sin mejorar"
+                    FilaChipsColor(
+                        opciones = listOf<String?>(null) + base.mejoras.keys,
+                        seleccionada = { camino == it },
+                        etiqueta = { if (it == null) "Sin mejorar" else nombreCaminoSouls(it) },
+                        color = { if (it == null) Azul else colorCaminoSouls(it) },
+                        onClick = { vm.elegirCaminoSouls(it) }
+                    )
+                    if (camino != null && niveles.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text("Nivel de mejora", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text("+${vm.nivelSouls}", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = colorCamino)
+                            Text(" / +${niveles.last().nivel}", color = Gris, modifier = Modifier.padding(bottom = 2.dp))
+                        }
+                        if (niveles.size > 1) {
+                            val indice = niveles.indexOfFirst { it.nivel == vm.nivelSouls }.coerceAtLeast(0)
+                            Slider(
+                                value = indice.toFloat(),
+                                onValueChange = { v -> niveles.getOrNull(v.roundToInt())?.let { vm.elegirNivelSouls(it.nivel) } },
+                                valueRange = 0f..(niveles.size - 1).toFloat(),
+                                steps = (niveles.size - 2).coerceAtLeast(0),
+                                colors = SliderDefaults.colors(thumbColor = colorCamino, activeTrackColor = colorCamino)
+                            )
+                        }
+                    }
+                }
             }
 
+            // 2) Daño con barras (se llena el espacio y se ve el cambio al mover el nivel)
+            TarjetaDanoSouls(base, actual, tope)
+
+            // 3) Escalado, requisitos y datos del arma
+            Tarjeta("Atributos") {
+                Text("Escalado", color = Gris, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                Pastillas((actual?.escalado ?: base.escalado).map { it.key to it.value }, "Sin escalado")
+                Spacer(Modifier.height(12.dp))
+                Text("Requisitos", color = Gris, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                Pastillas(base.requisitos.filter { it.value > 0 }.map { it.key to "${it.value}" }, "Ninguno")
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    DatoChico("Peso", "%.1f".format(base.peso), Modifier.weight(1f))
+                    DatoChico("Durabilidad", "${base.durabilidad}", Modifier.weight(1f))
+                    DatoChico("Estabilidad", "${base.estabilidad}", Modifier.weight(1f))
+                    DatoChico("Crítico", "${base.critico}", Modifier.weight(1f))
+                }
+            }
         }
-        PanelResumen(resumenDano(base.dano, vm.resultadoSouls?.dano), Modifier.align(Alignment.BottomEnd)) {
+        PanelResumen(resumenDano(base.dano, actual?.dano), Modifier.align(Alignment.BottomEnd)) {
             if (base.desdeCache) AvisoDatosGuardados()
-            TablaStatsSouls(base, vm.resultadoSouls)
+            TablaStatsSouls(base, actual)
         }
     }
 }
@@ -475,17 +656,36 @@ fun ColumnScope.ContenidoSouls(vm: BuildViewModel, base: StatsSoulsApi) {
 @Composable
 fun ColumnScope.PantallaMisBuilds(vm: BuildViewModel) {
     val builds = vm.buildsGuardadas
+    var renombrando by remember { mutableStateOf<Int?>(null) }   // posición de la build a la que se le cambia el nombre
+    var eliminando by remember { mutableStateOf<Int?>(null) }    // posición de la build que se va a eliminar
 
     Encabezado(
         "Mis builds",
         if (builds.isEmpty()) "Aún no tienes ninguna" else "${builds.size} guardadas · toca una para modificarla"
     )
-    // Usuario de la sesión y botón para salir (cada usuario ve solo sus builds)
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text("Sesión: ${vm.usuarioActual ?: ""}", color = Gris, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        TextButton(onClick = { vm.cerrarSesion() }) { Text("Cerrar sesión", color = Rojo) }
+    Spacer(Modifier.height(16.dp))
+
+    renombrando?.let { i ->
+        builds.getOrNull(i)?.let { b ->
+            DialogoRenombrar(
+                actual = b.nombre,
+                onGuardar = { vm.renombrarBuild(i, it); renombrando = null },
+                onCerrar = { renombrando = null }
+            )
+        }
     }
-    Spacer(Modifier.height(8.dp))
+    eliminando?.let { i ->
+        builds.getOrNull(i)?.let { b ->
+            DialogoConfirmar(
+                titulo = "Eliminar build",
+                mensaje = "¿Eliminar \"${b.nombre}\"? No se puede deshacer.",
+                confirmar = "Eliminar",
+                peligro = true,
+                onConfirmar = { vm.eliminarBuild(i); eliminando = null },
+                onCerrar = { eliminando = null }
+            )
+        }
+    }
 
     if (builds.isEmpty()) {
         // Pantalla vacía con mensaje bonito
@@ -505,7 +705,15 @@ fun ColumnScope.PantallaMisBuilds(vm: BuildViewModel) {
             val juegoNombre = vm.videojuegos.firstOrNull { build.arma in it.armas }?.nombre
             TarjetaItem(
                 build.nombre, build.arma.tipo, { vm.editarBuild(indice) }, indice,
-                etiqueta = juegoNombre, colorBarra = colorJuego(juegoNombre)
+                etiqueta = juegoNombre, colorBarra = colorJuego(juegoNombre),
+                lateral = {
+                    MenuBuild(
+                        onEditar = { vm.editarBuild(indice) },
+                        onRenombrar = { renombrando = indice },
+                        onDuplicar = { vm.duplicarBuild(indice) },
+                        onEliminar = { eliminando = indice }
+                    )
+                }
             ) {
                 val nombres = build.mejoras.map { it.nombre } +
                         build.mods.map { if (it.rangoMax > 0 && it.rango < it.rangoMax) "${it.nombre} R${it.rango}" else it.nombre } +
@@ -528,14 +736,221 @@ fun ColumnScope.PantallaMisBuilds(vm: BuildViewModel) {
     }
 }
 
-// ---------- BARRA DE NAVEGACIÓN (Explorar y Mis builds) ----------
+// Botón de tres puntitos de cada build con sus opciones
+@Composable
+private fun MenuBuild(onEditar: () -> Unit, onRenombrar: () -> Unit, onDuplicar: () -> Unit, onEliminar: () -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(50)).clickable { abierto = true },
+            contentAlignment = Alignment.Center
+        ) { IconoPuntos(Gris) }
+        DropdownMenu(expanded = abierto, onDismissRequest = { abierto = false }) {
+            DropdownMenuItem(text = { Text("Modificar") }, onClick = { abierto = false; onEditar() })
+            DropdownMenuItem(text = { Text("Cambiar nombre") }, onClick = { abierto = false; onRenombrar() })
+            DropdownMenuItem(text = { Text("Duplicar") }, onClick = { abierto = false; onDuplicar() })
+            DropdownMenuItem(text = { Text("Eliminar", color = Rojo) }, onClick = { abierto = false; onEliminar() })
+        }
+    }
+}
+
+// Ventana para escribir el nombre nuevo de una build
+@Composable
+fun DialogoRenombrar(actual: String, onGuardar: (String) -> Unit, onCerrar: () -> Unit) {
+    var texto by remember { mutableStateOf(actual) }
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = Panel,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("Cambiar nombre", fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = texto,
+                onValueChange = { if (it.length <= 40) texto = it },
+                singleLine = true,
+                shape = Esquinas,
+                colors = colorCampo(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = { TextButton(onClick = { onGuardar(texto) }, enabled = texto.isNotBlank()) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onCerrar) { Text("Cancelar", color = Gris) } }
+    )
+}
+
+// Ventana de "¿seguro?" para lo que no se puede deshacer
+@Composable
+fun DialogoConfirmar(
+    titulo: String,
+    mensaje: String,
+    confirmar: String,
+    peligro: Boolean = false,
+    onConfirmar: () -> Unit,
+    onCerrar: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = Panel,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text(titulo, fontWeight = FontWeight.Bold) },
+        text = { Text(mensaje) },
+        confirmButton = { TextButton(onClick = onConfirmar) { Text(confirmar, color = if (peligro) Rojo else Azul) } },
+        dismissButton = { TextButton(onClick = onCerrar) { Text("Cancelar", color = Gris) } }
+    )
+}
+
+// ---------- PANTALLA 7: AJUSTES ----------
+@Composable
+fun ColumnScope.PantallaAjustes(vm: BuildViewModel) {
+    val contexto = LocalContext.current
+    var cambiandoClave by remember { mutableStateOf(false) }
+    var confirmando by remember { mutableStateOf<String?>(null) }   // "cache" o "builds"
+    LaunchedEffect(Unit) { vm.actualizarTamanoCache() }
+    val version = remember {
+        runCatching { contexto.packageManager.getPackageInfo(contexto.packageName, 0).versionName }.getOrNull() ?: "-"
+    }
+    val usuario = vm.usuarioActual ?: ""
+
+    Encabezado("Ajustes", "Tu cuenta y la app")
+    Spacer(Modifier.height(16.dp))
+
+    if (cambiandoClave) DialogoCambiarClave(vm) { cambiandoClave = false }
+    when (confirmando) {
+        "cache" -> DialogoConfirmar(
+            titulo = "Borrar datos guardados",
+            mensaje = "Sin internet no vas a poder ver las armas que ya abriste hasta que las abras otra vez con conexión. Tus builds no se borran.",
+            confirmar = "Borrar",
+            peligro = true,
+            onConfirmar = { vm.borrarCache(); confirmando = null },
+            onCerrar = { confirmando = null }
+        )
+        "builds" -> DialogoConfirmar(
+            titulo = "Borrar todas mis builds",
+            mensaje = "Se van a eliminar las ${vm.buildsGuardadas.size} builds de $usuario. No se puede deshacer.",
+            confirmar = "Borrar todo",
+            peligro = true,
+            onConfirmar = { vm.borrarTodasMisBuilds(); confirmando = null },
+            onCerrar = { confirmando = null }
+        )
+    }
+
+    Column(
+        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Tarjeta("Cuenta") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Azul.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(usuario.take(1).uppercase(), color = Azul, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(usuario, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    TextoGris("${vm.buildsGuardadas.size} builds guardadas")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            BotonSecundario("Cambiar contraseña") { cambiandoClave = true }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { vm.cerrarSesion() },
+                shape = Esquinas,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Rojo),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Cerrar sesión") }
+        }
+
+        Tarjeta("Rendimiento") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Animaciones", fontWeight = FontWeight.SemiBold)
+                    TextoGris("Desactívalas si tu celular va lento")
+                }
+                Switch(checked = Ajustes.animaciones, onCheckedChange = { vm.cambiarAnimaciones(it) })
+            }
+        }
+
+        Tarjeta("Almacenamiento") {
+            TextoGris("Datos de armas guardados para usar sin internet: ${formatoTamano(vm.tamanoCache)}")
+            Spacer(Modifier.height(10.dp))
+            BotonSecundario("Borrar datos guardados") { confirmando = "cache" }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { confirmando = "builds" },
+                enabled = vm.buildsGuardadas.isNotEmpty(),
+                shape = Esquinas,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Rojo),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Borrar todas mis builds") }
+        }
+
+        Tarjeta("Acerca de") {
+            Text("Build Forge · versión $version", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            TextoGris("Datos de armas: warframestat.us, eldenring.fanapis.com y ds-weapons-api.")
+        }
+    }
+}
+
+private fun formatoTamano(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+}
+
+// Ventana para cambiar la contraseña (pide la actual y la nueva)
+@Composable
+private fun DialogoCambiarClave(vm: BuildViewModel, onCerrar: () -> Unit) {
+    var actual by remember { mutableStateOf("") }
+    var nueva by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = Panel,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("Cambiar contraseña", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = actual, onValueChange = { actual = it; error = null },
+                    placeholder = { Text("Contraseña actual") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = Esquinas, colors = colorCampo(), modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = nueva, onValueChange = { nueva = it; error = null },
+                    placeholder = { Text("Contraseña nueva") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = Esquinas, colors = colorCampo(), modifier = Modifier.fillMaxWidth()
+                )
+                error?.let { Text(it, color = Rojo, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !vm.verificando,
+                onClick = { vm.cambiarContrasena(actual, nueva) { e -> if (e == null) onCerrar() else error = e } }
+            ) { Text(if (vm.verificando) "Guardando…" else "Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onCerrar) { Text("Cancelar", color = Gris) } }
+    )
+}
+
+// ---------- BARRA DE NAVEGACIÓN (Explorar, Mis builds y Ajustes) ----------
 @Composable
 fun BarraNavegacion(vm: BuildViewModel) {
     val enMisBuilds = vm.pantalla == Pantalla.MIS_BUILDS
+    val enAjustes = vm.pantalla == Pantalla.AJUSTES
 
     NavigationBar(containerColor = Panel) {
         NavigationBarItem(
-            selected = !enMisBuilds,
+            selected = !enMisBuilds && !enAjustes,
             onClick = { vm.explorar() },
             icon = { IconoLupa(LocalContentColor.current) },
             label = { Text("Explorar") }
@@ -546,6 +961,45 @@ fun BarraNavegacion(vm: BuildViewModel) {
             icon = { IconoEstrella(LocalContentColor.current) },
             label = { Text("Mis builds") }
         )
+        NavigationBarItem(
+            selected = enAjustes,
+            onClick = { vm.verAjustes() },
+            icon = { IconoAjustes(LocalContentColor.current) },
+            label = { Text("Ajustes") }
+        )
+    }
+}
+
+// Tres puntitos en vertical (menú de opciones)
+@Composable
+fun IconoPuntos(color: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val r = 2.2.dp.toPx()
+        for (i in 0..2) drawCircle(color, r, Offset(size.width / 2f, size.height * (0.2f + 0.3f * i)))
+    }
+}
+
+// Engrane dibujado a mano: un círculo con ocho dientes
+@Composable
+fun IconoAjustes(color: Color) {
+    Canvas(modifier = Modifier.size(24.dp)) {
+        val grosor = 2.dp.toPx()
+        val centro = Offset(size.width / 2f, size.height / 2f)
+        val lado = size.minDimension
+        drawCircle(color, radius = lado * 0.27f, center = centro, style = Stroke(width = grosor))
+        drawCircle(color, radius = lado * 0.10f, center = centro)
+        for (i in 0 until 8) {
+            val angulo = (i * 45f) * (PI.toFloat() / 180f)
+            val dx = cos(angulo)
+            val dy = sin(angulo)
+            drawLine(
+                color = color,
+                start = Offset(centro.x + dx * lado * 0.34f, centro.y + dy * lado * 0.34f),
+                end = Offset(centro.x + dx * lado * 0.46f, centro.y + dy * lado * 0.46f),
+                strokeWidth = grosor * 1.3f,
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 
@@ -1076,6 +1530,7 @@ fun TarjetaItem(
     indice: Int = 0,
     etiqueta: String? = null,       // por ejemplo el juego de la build
     colorBarra: Color = Azul,
+    lateral: (@Composable () -> Unit)? = null,   // en vez de la flechita (por ejemplo el menú de opciones)
     extra: @Composable ColumnScope.() -> Unit = {}
 ) {
     CardPanel(Modifier.fillMaxWidth().aparece(indice).clickable(enabled = onClick != null) { onClick?.invoke() }) {
@@ -1094,7 +1549,8 @@ fun TarjetaItem(
                     Text(detalle, color = Gris)
                     extra()
                 }
-                if (onClick != null) Text("›", fontSize = 28.sp, color = Gris)
+                if (lateral != null) lateral()
+                else if (onClick != null) Text("›", fontSize = 28.sp, color = Gris)
             }
         }
     }
@@ -1307,12 +1763,17 @@ fun AvisoDatosGuardados() {
 
 // ---------- ANIMACIONES ----------
 
+// Ajuste global: las animaciones de entrada se pueden apagar desde Ajustes (útil en celulares lentos)
+object Ajustes {
+    var animaciones by mutableStateOf(true)
+}
+
 // Hace que un elemento aparezca subiendo y desvaneciéndose.
 // Solo los primeros 7 de una lista se animan (uno tras otro). Los demás, al hacer scroll, salen directo:
 // así no se crean cientos de animaciones al deslizar la lista de 598 armas.
 @Composable
 fun Modifier.aparece(indice: Int = 0): Modifier {
-    if (indice > 6) return this
+    if (indice > 6 || !Ajustes.animaciones) return this
     var listo by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (indice in 1..6) delay(indice * 70L)

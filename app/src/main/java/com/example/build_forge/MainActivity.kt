@@ -10,6 +10,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -132,6 +134,8 @@ class MainActivity : ComponentActivity() {
 
 // Animación al cambiar de pantalla: si avanza entra desde la derecha, si regresa desde la izquierda
 private fun AnimatedContentTransitionScope<Pantalla>.transicionPantallas(): ContentTransform {
+    // Con las animaciones apagadas (Ajustes) las pantallas cambian directo
+    if (!Ajustes.animaciones) return EnterTransition.None togetherWith ExitTransition.None
     val adelante = targetState.ordinal > initialState.ordinal
     val entra = slideInHorizontally(tween(400)) { if (adelante) it / 3 else -it / 3 } +
             fadeIn(tween(400))
@@ -213,6 +217,7 @@ fun BuildForgeApp(vm: BuildViewModel) {
                                 Pantalla.DETALLE -> PantallaDetalle(vm)
                                 Pantalla.BUILD -> PantallaBuild(vm)
                                 Pantalla.MIS_BUILDS -> PantallaMisBuilds(vm)
+                                Pantalla.AJUSTES -> PantallaAjustes(vm)
                                 else -> {}   // BIENVENIDA y REGISTRO ya se muestran arriba
                             }
                         }

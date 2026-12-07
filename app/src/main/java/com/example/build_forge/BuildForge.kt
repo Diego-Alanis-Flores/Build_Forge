@@ -1,6 +1,7 @@
 package com.example.build_forge
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -27,6 +28,13 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
 
     // Clientes de las APIs. Comparten un cache con las últimas respuestas (para usarlas sin internet)
     private val cache = CacheApi(File(application.filesDir, "cache_api"))
+
+    // Ajustes de la app (se guardan en el celular, no por usuario)
+    private val prefs = application.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
+
+    init {
+        Ajustes.animaciones = prefs.getBoolean("animaciones", true)
+    }
 
     // Las builds de cada usuario se guardan en su propio archivo (sobreviven aunque cierres la app)
     private val almacen = AlmacenBuilds(File(application.filesDir, "builds_usuarios"))
@@ -440,7 +448,7 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         val a = arma ?: return
         val indice = editandoIndice
         // Si estamos modificando, se conserva el nombre de la build
-        val nombre = indice?.let { buildsGuardadas[it].nombre } ?: "Mi ${a.nombre} #${buildsGuardadas.size + 1}"
+        val nombre = indice?.let { buildsGuardadas[it].nombre } ?: nombreUnico("Mi ${a.nombre} #${buildsGuardadas.size + 1}")
         val nueva = when {
             // Warframe: se guardan los mods y las estadísticas finales calculadas
             esWarframe -> Build(nombre, a, emptyList(), modsElegidos.toList(), resultadoApi ?: return)
@@ -459,6 +467,98 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
         guardarEnDisco()
         limpiarSeleccion()
         pantalla = Pantalla.MIS_BUILDS
+    }
+
+    // ---------- OPCIONES DE UNA BUILD GUARDADA ----------
+
+    // Si ya existe una build con ese nombre le agrega un número ("Mi build 2")
+    private fun nombreUnico(base: String): String {
+        if (buildsGuardadas.none { it.nombre == base }) return base
+        var n = 2
+        while (buildsGuardadas.any { it.nombre == "$base $n" }) n++
+        return "$base $n"
+    }
+
+    fun renombrarBuild(indice: Int, nuevo: String) {
+        val b = buildsGuardadas.getOrNull(indice) ?: return
+        val nombre = nuevo.trim().take(40)
+        if (nombre.isEmpty()) return
+        buildsGuardadas[indice] = b.copy(nombre = nombre)
+        guardarEnDisco()
+    }
+
+    fun eliminarBuild(indice: Int) {
+        if (indice !in buildsGuardadas.indices) return
+        buildsGuardadas.removeAt(indice)
+        guardarEnDisco()
+    }
+
+    // Hace una copia justo debajo de la original
+    fun duplicarBuild(indice: Int) {
+        val b = buildsGuardadas.getOrNull(indice) ?: return
+        buildsGuardadas.add(indice + 1, b.copy(nombre = nombreUnico("${b.nombre} (copia)")))
+        guardarEnDisco()
+    }
+
+    fun borrarTodasMisBuilds() {
+        buildsGuardadas.clear()
+        guardarEnDisco()
+    }
+
+    // ---------- AJUSTES ----------
+
+    fun verAjustes() {
+        editandoIndice = null
+        pantalla = Pantalla.AJUSTES
+    }
+
+    fun cambiarAnimaciones(activadas: Boolean) {
+        Ajustes.animaciones = activadas
+        prefs.edit().putBoolean("animaciones", activadas).apply()
+    }
+
+    // Cuánto ocupan los datos de armas guardados para usar sin internet
+    var tamanoCache by mutableStateOf(0L)
+        private set
+
+    fun actualizarTamanoCache() {
+        viewModelScope.launch { tamanoCache = withContext(Dispatchers.IO) { cache.tamano() } }
+    }
+
+    fun borrarCache() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { cache.limpiar() }
+            tamanoCache = 0L
+        }
+    }
+
+    // Cambia la contraseña del usuario actual (pide la actual). "alTerminar" recibe el error, o null si salió bien
+    fun cambiarContrasena(actual: String, nueva: String, alTerminar: (String?) -> Unit) {
+        val dueno = usuarioActual ?: return
+        if (verificando) return
+        if (nueva.isBlank()) {
+            alTerminar("Escribe la contraseña nueva")
+            return
+        }
+        verificando = true
+        viewModelScope.launch {
+            val error: String? = try {
+                withContext(Dispatchers.Default) {
+                    val lista = leerUsuarios()
+                    val u = lista.usuarios().firstOrNull { it.getString("usuario").equals(dueno, ignoreCase = true) }
+                    if (u == null || !BCrypt.checkpw(actual, u.getString("hash"))) {
+                        "La contraseña actual no es correcta"
+                    } else {
+                        u.put("hash", BCrypt.hashpw(nueva, BCrypt.gensalt()))
+                        guardarUsuarios(lista)
+                        null
+                    }
+                }
+            } finally {
+                verificando = false
+            }
+            alTerminar(error)
+        }
     }
 
     fun verMisBuilds() {
@@ -491,6 +591,7 @@ class BuildViewModel(application: Application) : AndroidViewModel(application) {
             Pantalla.DETALLE -> Pantalla.ARMAS
             Pantalla.BUILD -> Pantalla.DETALLE
             Pantalla.MIS_BUILDS -> Pantalla.VIDEOJUEGOS
+            Pantalla.AJUSTES -> Pantalla.VIDEOJUEGOS
             Pantalla.VIDEOJUEGOS -> Pantalla.BIENVENIDA
             Pantalla.BIENVENIDA -> Pantalla.BIENVENIDA
         }
